@@ -133,6 +133,8 @@ checks() { # checks ID SECUREBOOT(true|false)
     && pass "$id kiosk running as quotient-kiosk" || { fail "$id kiosk not running"; sudo_vm "journalctl -u greetd -b --no-pager | tail -40" > "$LOGS/$id-greetd.log" 2>&1 || true; }
   ssh_vm 'pgrep -u quotient-kiosk -f "console --no-login"' >/dev/null && fail "$id kiosk fell back to the text console" || true
   [ "$(ssh_vm 'id -u quotient-kiosk' || true)" = 59000 ] && pass "$id kiosk uid 59000 (not a container uid)" || fail "$id kiosk uid is $(ssh_vm 'id -u quotient-kiosk')"
+  ssh_vm 'id -nG quotient-kiosk' | tr ' ' '\n' | has -xE 'microk8s|sudo|adm' && fail "$id the kiosk account is in an admin group" || pass "$id kiosk account has no admin group"
+  ssh_vm "id -nG $USER_" | tr ' ' '\n' | has -x microk8s && pass "$id owner in the microk8s group" || fail "$id owner not in the microk8s group"
   [ "$(ssh_vm 'systemctl is-enabled sleep.target' || true)" = masked ] && pass "$id sleep masked" || fail "$id sleep.target not masked"
   sudo_vm "stat -c '%a %G' /run/quotient-os/screen.json" | has '^640 quotient-kiosk$' && pass "$id screen.json private to the kiosk" || fail "$id screen.json missing or readable by all"
   ssh_vm 'test ! -e /var/lib/quotient-os/desktop-installed && ! dpkg -s lxqt-session >/dev/null 2>&1' && pass "$id no desktop until asked" || fail "$id desktop present before first use"
