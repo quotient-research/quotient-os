@@ -4,7 +4,7 @@
 # a GitHub runner through .github/workflows/release.yml).
 #
 #   sudo ./build-iso.sh [--channel stable|preview|dev] [--work DIR] [--out DIR]
-#                       [--no-seed] [--keep-chroot] [--version X.Y.Z]
+#                       [--keep-chroot] [--version X.Y.Z]
 #
 # Layout of the result (hybrid BIOS + UEFI ISO, Secure Boot capable because
 # only Ubuntu's signed shim, GRUB and kernel are used):
@@ -20,7 +20,6 @@ set -euo pipefail
 CHANNEL=stable
 WORK=/var/tmp/quotient-os
 OUT=""
-SEED=1
 KEEP_CHROOT=0
 VERSION=""
 SUITE=resolute
@@ -42,10 +41,8 @@ while [ $# -gt 0 ]; do
     --channel) CHANNEL="$2"; shift 2 ;;
     --work) WORK="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
-    --no-seed) SEED=0; shift ;;
     --keep-chroot) KEEP_CHROOT=1; shift ;;
     --version) VERSION="$2"; shift 2 ;;
-    --suite) SUITE="$2"; shift 2 ;;
     -h|--help) sed -n 2,20p "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -76,12 +73,7 @@ die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
 cleanup() {
   set +e
-  for d in "$MERGED" "$CHROOT"; do
-    for m in dev/pts dev proc sys run; do
-      mountpoint -q "$d/$m" 2>/dev/null && umount -l "$d/$m"
-    done
-    mountpoint -q "$d/var/cache/apt/archives" 2>/dev/null && umount -l "$d/var/cache/apt/archives"
-  done
+  for d in "$MERGED" "$CHROOT"; do leave_chroot "$d"; done
   mountpoint -q "$MERGED" 2>/dev/null && umount -l "$MERGED"
 }
 trap cleanup EXIT
@@ -122,7 +114,6 @@ if [ "$REMASTER" = 1 ]; then
   [ -f "$ISO_DIR/.disk/quotient-os" ] || die "no build tree at $ISO_DIR to remaster"
   VERSION=$(awk -F= '/^version=/{print $2}' "$ISO_DIR/.disk/quotient-os")
   CHANNEL=$(awk -F= '/^channel=/{print $2}' "$ISO_DIR/.disk/quotient-os")
-  DEB_VERSION=$(awk -F= '/^package=/{print $2}' "$ISO_DIR/.disk/quotient-os")
 fi
 
 if [ "$FROM_BOOT" = 1 ]; then
@@ -203,37 +194,32 @@ DEB_VERSION=$(dpkg-deb -f "$CHROOT"/var/lib/quotient-os/quotient-server-tools_*.
 echo "$CHANNEL" > "$CHROOT/var/lib/quotient-os/channel"
 log "Bundled quotient-server-tools $DEB_VERSION ($CHANNEL)"
 
-if [ "$SEED" = 1 ]; then
-  log "Seeding the MicroK8s snap ($MICROK8S_CHANNEL) so first boot needs no download"
-  SEED_DIR=$CHROOT/var/lib/snapd/seed
-  rm -rf "$SEED_DIR"; mkdir -p "$SEED_DIR/snaps" "$SEED_DIR/assertions"
-  SNAP_DL=$WORK/snaps; mkdir -p "$SNAP_DL"
-  ( cd "$SNAP_DL"
-    snap download microk8s --channel="$MICROK8S_CHANNEL" --basename=microk8s >/dev/null
-    BASE=$(unsquashfs -cat microk8s.snap meta/snap.yaml | awk '/^base:/{print $2}')
-    BASE=${BASE:-core22}
-    snap download "$BASE" --basename="$BASE" >/dev/null
-    snap download snapd --basename=snapd >/dev/null
-    echo "$BASE" > base.name )
-  BASE=$(cat "$SNAP_DL/base.name")
-  # snapd refuses a seed without a model. Classic images use the generic
-  # "generic-classic" model; ship it with its signing key and account.
-  ( cd "$SNAP_DL"
-    snap known --remote model series=16 brand-id=generic model=generic-classic > model.assert
-    KEYID=$(awk '/^sign-key-sha3-384:/{print $2}' model.assert)
-    snap known --remote account-key public-key-sha3-384="$KEYID" > key.assert
-    snap known --remote account account-id=generic > account.assert
-    [ -s model.assert ] && [ -s key.assert ] && [ -s account.assert ] || { echo "could not fetch the generic-classic model assertions" >&2; exit 1; }
-    # A bundle is assertions separated by exactly one blank line.
-    for f in account key model; do sed -e '${/^$/d}' "$f.assert"; echo; done > model )
-  cp "$SNAP_DL/model" "$SEED_DIR/assertions/model"
-  for s in snapd "$BASE" microk8s; do
-    rev=$(grep -E '^snap-revision:' "$SNAP_DL/$s.assert" | head -1 | awk '{print $2}')
-    cp "$SNAP_DL/$s.snap" "$SEED_DIR/snaps/${s}_${rev}.snap"
-    cp "$SNAP_DL/$s.assert" "$SEED_DIR/assertions/${s}_${rev}.assert"
-    eval "REV_$(echo "$s" | tr - _)=$rev"
-  done
-  cat > "$SEED_DIR/seed.yaml" <<EOF
+log "Seeding the MicroK8s snap ($MICROK8S_CHANNEL) so first boot needs no download"
+SEED_DIR=$CHROOT/var/lib/snapd/seed
+rm -rf "$SEED_DIR"; mkdir -p "$SEED_DIR/snaps" "$SEED_DIR/assertions"
+SNAP_DL=$WORK/snaps; mkdir -p "$SNAP_DL"
+snap download microk8s --channel="$MICROK8S_CHANNEL" --target-directory="$SNAP_DL" --basename=microk8s >/dev/null
+BASE=$(unsquashfs -cat "$SNAP_DL/microk8s.snap" meta/snap.yaml | awk '/^base:/{print $2}')
+snap download "$BASE" --target-directory="$SNAP_DL" --basename="$BASE" >/dev/null
+snap download snapd --target-directory="$SNAP_DL" --basename=snapd >/dev/null
+# snapd refuses a seed without a model. Classic images use the generic
+# "generic-classic" model; ship it with its signing key and account.
+( cd "$SNAP_DL"
+  snap known --remote model series=16 brand-id=generic model=generic-classic > model.assert
+  KEYID=$(awk '/^sign-key-sha3-384:/{print $2}' model.assert)
+  snap known --remote account-key public-key-sha3-384="$KEYID" > key.assert
+  snap known --remote account account-id=generic > account.assert
+  [ -s model.assert ] && [ -s key.assert ] && [ -s account.assert ] || { echo "could not fetch the generic-classic model assertions" >&2; exit 1; }
+  # A bundle is assertions separated by exactly one blank line.
+  for f in account key model; do sed -e '${/^$/d}' "$f.assert"; echo; done > model )
+cp "$SNAP_DL/model" "$SEED_DIR/assertions/model"
+for s in snapd "$BASE" microk8s; do
+  rev=$(grep -E '^snap-revision:' "$SNAP_DL/$s.assert" | head -1 | awk '{print $2}')
+  cp "$SNAP_DL/$s.snap" "$SEED_DIR/snaps/${s}_${rev}.snap"
+  cp "$SNAP_DL/$s.assert" "$SEED_DIR/assertions/${s}_${rev}.assert"
+  eval "REV_$(echo "$s" | tr - _)=$rev"
+done
+cat > "$SEED_DIR/seed.yaml" <<EOF
 snaps:
   - name: snapd
     channel: stable
@@ -246,14 +232,13 @@ snaps:
     classic: true
     file: microk8s_${REV_microk8s}.snap
 EOF
-fi
 
 log "Installed-system overlay and defaults"
 cp -a "$HERE/rootfs/." "$CHROOT/"
 chmod +x "$CHROOT"/usr/lib/quotient-os/*
 
 log "Brand assets: Jost (OFL), the Q mark as PNG, the Plymouth theme, the status console"
-# Jost is not packaged; IBM Plex is (fonts-ibm-plex, live layer). Fetched once
+# Jost is not packaged; IBM Plex is (fonts-ibm-plex). Fetched once
 # into the work dir, pinned by sha256 so a changed upstream file stops the build.
 JOST="$WORK/Jost[wght].ttf"
 if [ ! -s "$JOST" ]; then
@@ -269,15 +254,10 @@ rm -f "$PLY"/*.svg
 # Ubuntu picks the splash through alternatives (no plymouth-set-default-theme).
 in_chroot "$CHROOT" update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/quotient/quotient.plymouth 200 >/dev/null
 in_chroot "$CHROOT" update-alternatives --set default.plymouth /usr/share/plymouth/themes/quotient/quotient.plymouth >/dev/null
-# The status console (tty1) is a Go program; console.sh is the bash fallback.
-rm -f "$CHROOT/usr/lib/quotient-os/console"
-if command -v go >/dev/null; then
-  ( cd "$HERE/../console" && CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath -ldflags="-s -w" -o "$CHROOT/usr/lib/quotient-os/console" . ) \
-    && log "console built with $(go version | awk '{print $3}')" || die "console build failed"
-else
-  log "no Go on this host: shipping the bash console"
-  cp "$CHROOT/usr/lib/quotient-os/console.sh" "$CHROOT/usr/lib/quotient-os/console"
-fi
+# The status console (tty1) is a Go program.
+( cd "$HERE/../console" && CGO_ENABLED=0 GOFLAGS=-mod=mod go build -trimpath -ldflags="-s -w" -o "$CHROOT/usr/lib/quotient-os/console" . ) \
+  || die "console build failed (is Go installed?)"
+log "console built with $(go version | awk '{print $3}')"
 chmod +x "$CHROOT"/usr/lib/quotient-os/*
 
 log "The screen: kiosk account, greetd, the mark, no sleep"
@@ -286,22 +266,18 @@ log "The screen: kiosk account, greetd, the mark, no sleep"
 # no container image uses: the Mainframe's pods run as 999 (Postgres, Calico),
 # and a host account with the same uid would own their files on host volumes.
 KIOSK_UID=59000
-in_chroot "$CHROOT" sh -c "
-  if id quotient-kiosk >/dev/null 2>&1; then
-    [ \$(id -u quotient-kiosk) = $KIOSK_UID ] || { usermod -u $KIOSK_UID quotient-kiosk && groupmod -g $KIOSK_UID quotient-kiosk && chown -R quotient-kiosk:quotient-kiosk /var/lib/quotient-kiosk; }
-  else
-    groupadd --system --gid $KIOSK_UID quotient-kiosk
-    useradd --system --uid $KIOSK_UID --gid $KIOSK_UID --create-home --home-dir /var/lib/quotient-kiosk --shell /bin/sh quotient-kiosk
-  fi"
+in_chroot "$CHROOT" sh -c "id quotient-kiosk >/dev/null 2>&1 || {
+  groupadd --system --gid $KIOSK_UID quotient-kiosk
+  useradd --system --uid $KIOSK_UID --gid $KIOSK_UID --create-home --home-dir /var/lib/quotient-kiosk --shell /bin/sh quotient-kiosk; }"
 in_chroot "$CHROOT" sh -c 'for g in video render; do getent group $g >/dev/null && usermod -aG $g quotient-kiosk; done; true'
-mkdir -p "$CHROOT/usr/share/quotient-os"
 rsvg-convert -w 56 -h 56 "$HERE/live/etc/calamares/branding/quotient/quotient-mark.svg" -o "$CHROOT/usr/share/quotient-os/quotient-mark-56.png"
 # A Mainframe never sleeps (logind.conf.d covers idle, lid and keys).
 in_chroot "$CHROOT" systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target >/dev/null 2>&1
 # Nothing phones home but Quotient and Ubuntu security updates.
 in_chroot "$CHROOT" sh -c 'systemctl mask motd-news.timer motd-news.service >/dev/null 2>&1 || true'
 rm -f "$CHROOT"/etc/update-motd.d/50-motd-news "$CHROOT"/etc/update-motd.d/10-help-text "$CHROOT"/etc/update-motd.d/90-updates-available 2>/dev/null || true
-in_chroot "$CHROOT" systemctl enable NetworkManager ssh avahi-daemon quotient-os-firstboot quotient-console greetd apparmor >/dev/null 2>&1 || true
+in_chroot "$CHROOT" systemctl enable NetworkManager ssh avahi-daemon quotient-os-firstboot quotient-console greetd apparmor >/dev/null 2>&1 \
+  || die "could not enable the base services"
 in_chroot "$CHROOT" apt-get clean
 rm -f "$CHROOT/etc/resolv.conf"; ln -s ../run/systemd/resolve/stub-resolv.conf "$CHROOT/etc/resolv.conf"
 rm -f "$CHROOT/etc/machine-id"; : > "$CHROOT/etc/machine-id"
@@ -337,17 +313,13 @@ cp "$KERNEL" "$ISO_DIR/live/vmlinuz"
 cp "${KERNEL/vmlinuz/initrd.img}" "$ISO_DIR/live/initrd.img"
 leave_chroot "$MERGED"
 umount "$MERGED"
-mksquashfs "$LIVE_UPPER" "$ISO_DIR/live/20-live.squashfs" -comp zstd -Xcompression-level 15 -noappend -quiet \
-  -wildcards -e 'var/cache/apt/archives/*.deb'
+mksquashfs "$LIVE_UPPER" "$ISO_DIR/live/20-live.squashfs" -comp zstd -Xcompression-level 15 -noappend -quiet
 
 fi # FROM_BOOT
 
 if [ "$REMASTER" = 0 ]; then
 # ---------------------------------------------------------------- 3. boot
 log "GRUB (BIOS) and the EFI image (shim + signed GRUB)"
-mkdir -p "$ISO_DIR/boot/grub" "$ISO_DIR/EFI/boot" "$ISO_DIR/.disk"
-cp "$HERE/grub/grub.cfg" "$ISO_DIR/boot/grub/grub.cfg"
-sed -i "s/@VERSION@/$VERSION/g" "$ISO_DIR/boot/grub/grub.cfg"
 mkdir -p "$ISO_DIR/boot/grub/i386-pc"
 cp /usr/lib/grub/i386-pc/*.mod /usr/lib/grub/i386-pc/*.lst "$ISO_DIR/boot/grub/i386-pc/" 2>/dev/null || true
 grub-mkimage -O i386-pc -o "$WORK/core.img" -p /boot/grub \
@@ -362,9 +334,7 @@ rsvg-convert -w 96 -h 96 "$HERE/live/etc/calamares/branding/quotient/quotient-ma
 rsvg-convert "$HERE/grub/theme/select_c.svg" -o "$THEME/select_c.png"
 for part in n s e w ne nw se sw; do cp "$THEME/select_c.png" "$THEME/select_$part.png"; done
 grub-mkfont -s 30 -o "$THEME/jost30.pf2" "$WORK/Jost[wght].ttf" 2>/dev/null || { log "grub-mkfont failed; title in Unicode"; sed -i 's/font = "Jost Regular 30"/font = "Unicode Regular 16"/' "$THEME/theme.txt"; }
-cp /usr/share/grub/unicode.pf2 "$THEME/unicode.pf2"
 
-EFI_IMG=$ISO_DIR/EFI/boot/efiboot.img
 rm -f "$EFI_IMG"; truncate -s 24M "$EFI_IMG"
 mkfs.vfat -F 16 -n EFIBOOT "$EFI_IMG" >/dev/null
 mmd -i "$EFI_IMG" ::/EFI ::/EFI/boot ::/EFI/ubuntu
@@ -379,7 +349,6 @@ mcopy -i "$EFI_IMG" "$SHIM" ::/EFI/boot/bootx64.efi
 mcopy -i "$EFI_IMG" "$GRUB_EFI" ::/EFI/boot/grubx64.efi
 mcopy -i "$EFI_IMG" "$HERE/grub/grub-efi.cfg" ::/EFI/ubuntu/grub.cfg
 # The same loaders on the ISO filesystem for firmware that reads the ISO9660 side.
-rm -f "$ISO_DIR"/EFI/boot/*.efi
 cp "$SHIM" "$ISO_DIR/EFI/boot/bootx64.efi"
 [ -f "$MOKM" ] && cp "$MOKM" "$ISO_DIR/EFI/boot/mmx64.efi"
 cp "$GRUB_EFI" "$ISO_DIR/EFI/boot/grubx64.efi"
@@ -408,7 +377,6 @@ xorriso -as mkisofs -quiet -r -V QUOTIENT_MAINFRAME_OS -o "$ISO" \
   -b /boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
   -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot \
   "$ISO_DIR"
-( cd "$(dirname "$ISO")" && sha256sum "$(basename "$ISO")" > "$(basename "$ISO").sha256" )
 ls -lh "$ISO"
 [ "$KEEP_CHROOT" = 1 ] || rm -rf "$LIVE_UPPER" "$LIVE_WORK" "$MERGED"
 log "Done: $ISO"

@@ -11,7 +11,6 @@ exec >>"$LOG" 2>&1
 echo "=== $(date -u +%FT%TZ) desktop install"
 
 state() { # state running|done|failed PERCENT MESSAGE
-  mkdir -p "$(dirname "$STATE")"
   printf '{"state":"%s","percent":%s,"message":"%s"}\n' "$1" "$2" "$3" > "$STATE.tmp"
   chmod 644 "$STATE.tmp"; mv "$STATE.tmp" "$STATE"
 }

@@ -13,7 +13,6 @@ bar.width = 220;
 bar.height = 3;
 bar.x = Window.GetWidth() / 2 - bar.width / 2;
 bar.y = logo.y + logo.image.GetHeight() + 36;
-track.image = Image.Text("", 0, 0, 0);
 track.sprite = Sprite(Image("track.png"));
 track.sprite.SetPosition(bar.x, bar.y, 5);
 fill.image = Image("fill.png");
@@ -27,6 +26,3 @@ Plymouth.SetBootProgressFunction(progress_callback);
 
 fun quit_callback() { fill.sprite.SetImage(fill.image.Scale(bar.width, bar.height)); }
 Plymouth.SetQuitFunction(quit_callback);
-
-fun message_callback(text) { }
-Plymouth.SetMessageFunction(message_callback);

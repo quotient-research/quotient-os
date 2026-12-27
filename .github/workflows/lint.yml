@@ -2,7 +2,7 @@ name: lint
 # ISO builds are 20 minutes and 2 GB, so pull requests get the fast checks:
 # shell syntax and ShellCheck, YAML that Calamares and the harness read, and a
 # dry parse of the package lists. The build itself runs on ep-ai through
-# harness/run-remote.sh (see README) and, on demand, in build.yml.
+# harness/run-remote.sh (see README) and, on demand, in release.yml (publish off).
 on:
   pull_request:
   push:
@@ -18,7 +18,6 @@ jobs:
           cache-dependency-path: console/go.mod
       - name: ShellCheck and bash -n
         run: |
-          sudo apt-get install -y -qq shellcheck >/dev/null
           files=$(git ls-files 'build/*.sh' 'harness/*.sh' 'build/rootfs/usr/lib/quotient-os/*' 'build/live/usr/lib/quotient-os/*' | grep -v '/kiosk$')
           for f in $files; do bash -n "$f"; done
           shellcheck -S warning -e SC1091,SC2016,SC2029,SC2154,SC2046,SC2024 $files
@@ -45,5 +44,4 @@ jobs:
           done
       - name: systemd units
         run: |
-          sudo apt-get install -y -qq systemd >/dev/null
           for u in $(git ls-files 'build/*/usr/lib/systemd/system/*.service'); do systemd-analyze verify --man=no "$u" 2>&1 | grep -v "Unit .* not found\|Command .* is not executable\|Failed to create" || true; done

@@ -18,7 +18,6 @@ while [ $# -gt 0 ]; do
     --channel) CHANNEL="$2"; shift 2 ;;
     --scenarios) SCENARIOS="$2"; shift 2 ;;
     --build) BUILD="$2"; shift 2 ;;
-    --no-build) BUILD=none; shift ;;
     --attach) ATTACH="$2"; shift 2 ;;
     --collect) COLLECT="$2"; shift 2 ;;
     --keep) EXTRA="$EXTRA --keep"; shift ;;
@@ -36,10 +35,8 @@ if [ -n "$COLLECT" ]; then
   ls "$HERE/logs/$COLLECT"; exit 0
 fi
 case "$BUILD" in
-  full) BUILD_FLAGS="" ;;
-  keep-chroot) BUILD_FLAGS="--keep-chroot" ;;
-  from-boot) BUILD_FLAGS="--from-boot" ;;
-  none) BUILD_FLAGS="" ;;
+  full|none) BUILD_FLAGS="" ;;
+  keep-chroot|from-boot) BUILD_FLAGS="--$BUILD" ;;
   *) echo "--build must be full, keep-chroot, from-boot or none" >&2; exit 2 ;;
 esac
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)

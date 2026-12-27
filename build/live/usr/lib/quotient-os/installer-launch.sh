@@ -3,10 +3,7 @@
 # command line says so (harness), otherwise the installer full screen in cage.
 set -u
 if grep -q 'quotient.unattended' /proc/cmdline; then
-  ANS=$(sed -n 's/.*quotient\.unattended=\([^ ]*\).*/\1/p' /proc/cmdline)
-  [ "$ANS" = 1 ] || [ -z "$ANS" ] && ANS=/run/live/medium/quotient/answers.conf
-  for _ in $(seq 1 30); do [ -r "$ANS" ] && break; sleep 1; done
-  exec /usr/lib/quotient-os/quotient-os-install.sh "$ANS"
+  exec /usr/lib/quotient-os/quotient-os-install.sh
 fi
 export XDG_RUNTIME_DIR=/run/user/0; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export LANG=C.UTF-8 LC_ALL=C.UTF-8 QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1

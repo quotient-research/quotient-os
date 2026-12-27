@@ -123,6 +123,7 @@ checks() { # checks ID SECUREBOOT(true|false)
   ssh_vm 'test -f /etc/quotient/install.conf && grep -q "^http_port=80" /etc/quotient/install.conf' && pass "$id install.conf preseeded" || fail "$id install.conf missing"
   ssh_vm 'test ! -e /usr/bin/calamares && test ! -e /usr/lib/quotient-os/quotient-os-install.sh' && pass "$id no live-layer files on disk" || fail "$id live files leaked into the install"
   ssh_vm 'test ! -d /usr/lib/firmware/qcom && test ! -d /usr/lib/firmware/nvidia' && pass "$id trimmed firmware absent" || fail "$id trimmed firmware present"
+  ssh_vm 'apt-config dump APT::Periodic::Unattended-Upgrade' | grep -q '"1"' && pass "$id automatic security updates on" || fail "$id automatic security updates off"
   # The screen: greetd runs the kiosk on VT 7; the status console stays on VT 1.
   [ "$(ssh_vm 'systemctl is-active greetd' || true)" = active ] && pass "$id greetd active" || fail "$id greetd not active"
   wait_for 180 "kiosk running" ssh_vm 'pgrep -u quotient-kiosk -f /usr/lib/quotient-os/kiosk' \
@@ -238,19 +239,13 @@ scenario_gui() {
   vnc_key alt-n; sleep 3; shot 7-confirm        # prompt-install dialog
   vnc_key alt-i; sleep 1; vnc_key enter; sleep 15; shot 8-installing
   log "Installing through the GUI"
-  # Finished page: "Restart now" is checked; Done reboots. Wait for the serial
-  # log to show the shutdown, up to 20 minutes, taking a screenshot every minute.
+  # Up to 20 minutes, a screenshot every minute.
   # The progress page changes every minute (bar, slideshow); the finished and
   # the failed pages do not. Two identical screenshots in a row means it's done.
-  local i=0 same=0
-  while [ $i -lt 20 ]; do
-    sleep 60; i=$((i+1)); shot "8-installing-$i"
-    if [ $i -gt 1 ] && cmp -s "$LOGS/O2-8-installing-$i.jpg" "$LOGS/O2-8-installing-$((i-1)).jpg"; then
-      same=$((same+1)); [ $same -ge 1 ] && break
-    else
-      same=0
-    fi
-    grep -aq "reboot: Restarting\|systemd-shutdown" "$LOGS/O2-serial.log" 2>/dev/null && break
+  local i
+  for i in $(seq 20); do
+    sleep 60; shot "8-installing-$i"
+    cmp -s "$LOGS/O2-8-installing-$i.jpg" "$LOGS/O2-8-installing-$((i-1)).jpg" && break
   done
   shot 9-finished
   # Finished page: "Restart now" is checked, Done (Alt+D) reboots into the disk.
@@ -282,8 +277,7 @@ kiosk_flow() {
   fi
   sudo_vm "cat /var/log/quotient-desktop-install.log" > "$LOGS/O2-desktop-install.log" 2>&1 || true
   sleep 45; shot 14-desktop
-  desktop_up() { ssh_vm "pgrep -u $USER_ -x labwc && pgrep -u $USER_ -x lxqt-panel"; }
-  wait_for 120 "desktop session (labwc + lxqt-panel)" desktop_up \
+  wait_for 120 "desktop session (labwc + lxqt-panel)" ssh_vm "pgrep -u $USER_ -x labwc && pgrep -u $USER_ -x lxqt-panel" \
     && pass "O2 desktop session running" || fail "O2 no desktop session"
   # The panel's menu button is an SVG: without Qt's SVG plugin it is blank.
   ssh_vm 'test -e /usr/lib/x86_64-linux-gnu/qt6/plugins/imageformats/libqsvg.so && grep -E "^plugins=" ~/.config/lxqt/panel.conf | grep fancymenu | grep -q quicklaunch' \

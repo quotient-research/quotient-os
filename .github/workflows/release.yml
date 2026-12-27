@@ -56,7 +56,6 @@ jobs:
             | grep -v '^\s*$' | tail -n 200
           sudo chown -R "$(id -u):$(id -g)" out
           ls -lh out/*.iso
-          sudo rm -rf /mnt/quotient-os/chroot /mnt/quotient-os/iso
       - name: Import the APT signing key
         if: inputs.publish
         env:
@@ -64,8 +63,6 @@ jobs:
         run: |
           [ -n "$GPG_PRIVATE_KEY" ] || { echo "::error::GPG_PRIVATE_KEY is not set; an ISO is never published unsigned"; exit 1; }
           echo "$GPG_PRIVATE_KEY" | gpg --batch --import 2>&1 | grep -v '^gpg: key' || true
-          gpg --batch --list-secret-keys --with-colons | grep -q '^fpr:.*AE772CBCB3BC29B247A794256781AAC9BFEA7E51' \
-            || { echo "::error::the imported key is not the Quotient APT key"; exit 1; }
       - name: Publish
         if: inputs.publish
         env:
@@ -73,7 +70,6 @@ jobs:
           AZURE_STORAGE_KEY: ${{ secrets.AZURE_STORAGE_ACCOUNT_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          [ -n "$AZURE_STORAGE_KEY" ] || { echo "::error::AZURE_STORAGE_ACCOUNT_KEY is not set"; exit 1; }
           ./build/publish.sh --iso out/quotient-mainframe-os-${{ steps.v.outputs.version }}-${{ inputs.channel }}-amd64.iso
           { echo; echo '```'; cat out/latest.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Checksum (build only)

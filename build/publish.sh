@@ -74,22 +74,16 @@ if [ "$UPLOAD" = 1 ]; then
   az storage container create --name "$CONTAINER" --public-access blob \
     --account-name "$ACCOUNT" --account-key "$KEY" --only-show-errors >/dev/null
   for f in "$NAME" SHA256SUMS $SIGFILE; do
-    [ -e "$f" ] || continue
     case "$f" in *.iso) CT=application/octet-stream ;; *.gpg) CT=application/pgp-signature ;; *) CT="text/plain; charset=utf-8" ;; esac
     az storage blob upload --file "$f" --name "$VERSION/$f" --container-name "$CONTAINER" \
       --account-name "$ACCOUNT" --account-key "$KEY" --content-type "$CT" \
       --content-cache-control "public, max-age=31536000, immutable" --overwrite --only-show-errors >/dev/null
   done
   # Only the stable channel moves the pointer the download page reads.
-  if [ "$CHANNEL" = stable ]; then
-    az storage blob upload --file latest.json --name latest.json --container-name "$CONTAINER" \
-      --account-name "$ACCOUNT" --account-key "$KEY" --content-type "application/json" \
-      --content-cache-control "public, max-age=300" --overwrite --only-show-errors >/dev/null
-  else
-    az storage blob upload --file latest.json --name "latest-$CHANNEL.json" --container-name "$CONTAINER" \
-      --account-name "$ACCOUNT" --account-key "$KEY" --content-type "application/json" \
-      --content-cache-control "public, max-age=300" --overwrite --only-show-errors >/dev/null
-  fi
+  LATEST=latest.json; [ "$CHANNEL" = stable ] || LATEST="latest-$CHANNEL.json"
+  az storage blob upload --file latest.json --name "$LATEST" --container-name "$CONTAINER" \
+    --account-name "$ACCOUNT" --account-key "$KEY" --content-type "application/json" \
+    --content-cache-control "public, max-age=300" --overwrite --only-show-errors >/dev/null
   log "ISO: $BASE/$VERSION/$NAME"
 fi
 
