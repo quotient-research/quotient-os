@@ -13,11 +13,6 @@ QWidget {
   selection-color: #14201A;
 }
 QLabel { background: transparent; }
-QLabel[class="title"], #welcomeTitle, QLabel#title {
-  font-family: "Jost", "IBM Plex Sans";
-  font-size: 28px;
-  font-weight: 700;
-}
 #mainText, #welcomeText { color: #45514A; }
 QToolTip { background: #14201A; color: #FBFAF6; border: 0; padding: 6px 8px; }
 
@@ -49,7 +44,6 @@ QLineEdit, QComboBox, QSpinBox, QTextEdit, QPlainTextEdit {
   border-radius: 8px;
   padding: 6px 10px;
   min-height: 28px;
-  selection-background-color: #CFF2E2;
 }
 QLineEdit:focus, QComboBox:focus { border-color: #12935C; }
 QComboBox::drop-down { border: 0; width: 28px; }
@@ -92,7 +86,6 @@ QProgressBar::chunk { background: #2FCF87; border-radius: 5px; margin: 1px; }
 
 /* Message boxes and dialogs: a window with a 2px ink border. */
 QMessageBox, QDialog { background: #FFFFFF; border: 2px solid #14201A; }
-QMessageBox QLabel { background: transparent; }
 
 QScrollBar:vertical { background: #F2F1E9; width: 14px; margin: 0; border-left: 2px solid #14201A; }
 QScrollBar::handle:vertical { background: #14201A; min-height: 30px; border-radius: 0; margin: 3px; }

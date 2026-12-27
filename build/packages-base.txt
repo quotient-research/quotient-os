@@ -63,6 +63,8 @@ apt-utils
 qrencode
 # The screen: the web app in a kiosk (greetd + cage + a WebKitGTK view). The
 # desktop itself is installed on first use (usr/share/quotient-os/desktop-packages.txt).
+# The installer in the live layer also needs cage, fonts-ibm-plex, xkb-data and polkitd
+# (KPMcore's partitioning helper; without it the partition page never finishes scanning).
 greetd
 cage
 python3

@@ -8,15 +8,11 @@ MARK=/var/lib/quotient-os/.firstboot-done
 LOG=/var/log/quotient-os-firstboot.log
 exec >>"$LOG" 2>&1
 echo "=== $(date -u +%FT%TZ) Quotient Mainframe OS first boot"
-[ -e "$MARK" ] && { echo "already done"; exit 0; }
 
-DEB=$(ls /var/lib/quotient-os/quotient-server-tools_*.deb 2>/dev/null | sort -V | tail -1)
-[ -n "$DEB" ] || { echo "no bundled package"; exit 1; }
+DEB=$(ls /var/lib/quotient-os/quotient-server-tools_*.deb | sort -V | tail -1)
 
 # The seeded MicroK8s snap must be in place before postinst looks for it.
-if ! snap list microk8s >/dev/null 2>&1; then
-  for _ in $(seq 1 60); do snap list microk8s >/dev/null 2>&1 && break; sleep 5; done
-fi
+for _ in $(seq 1 60); do snap list microk8s >/dev/null 2>&1 && break; sleep 5; done
 snap list microk8s || echo "warning: MicroK8s not seeded; configure will download it"
 
 export DEBIAN_FRONTEND=noninteractive

@@ -16,7 +16,7 @@ Plan and decisions: `docs/plans/2026-11-04-quotient-os.md` in the ecosystem repo
 ```
 boot ─▶ greetd (VT 7) ─▶ kiosk-session ─▶ cage ─▶ kiosk (WebKitGTK, user quotient-kiosk)
                                                   │  waiting page until /api/health is 200
-                                                  │  then the setup link (unclaimed) or http://localhost/
+                                                  │  then the setup link (unclaimed) or the home page, on localhost
                                                   └─ Desktop button / Ctrl+Alt+D ─▶ owner password (greetd PAM)
                                                          └─▶ desktop-session (as the owner)
                                                                first time: install screen ─▶ quotient-desktop-install.service
@@ -24,9 +24,9 @@ boot ─▶ greetd (VT 7) ─▶ kiosk-session ─▶ cage ─▶ kiosk (WebKitG
 ```
 
 - **Account:** `quotient-kiosk`, uid 59000. Not 999: the Mainframe's pods run as 999 (Postgres, Calico), and a host account with that uid would own their files.
-- **Kiosk** (`usr/lib/quotient-os/kiosk`, Python + GTK 4 + WebKitGTK): only `localhost` is reachable (the setup link is opened on `localhost`, not the `.local` name), no context menu, developer tools or new windows. Web storage persists in `/var/lib/quotient-kiosk`: a Quotient ID made on the screen ("I'm new to Quotient") lives there, so the screen stays signed in like any home browser. It reads `/run/quotient-os/screen.json`, which the root status console writes (0640, group `quotient-kiosk`: it carries the setup code).
+- **Kiosk** (`usr/lib/quotient-os/kiosk`, Python + GTK 4 + WebKitGTK): only `localhost` is reachable (the setup link is opened on `localhost`, not the `.local` name), no context menu, developer tools, new windows or downloads. A file saved here would stay in the kiosk account's home, where the owner can't reach it, so the kiosk cancels the download and says to write a recovery phrase on paper. It uses the web port the Mainframe is set to (`quotient configure --set http_port=`). Web storage persists in `/var/lib/quotient-kiosk`: a Quotient ID made on the screen ("I'm new to Quotient") lives there, so the screen stays signed in like any home browser. It reads `/run/quotient-os/screen.json`, which the root status console writes (0640, group `quotient-kiosk`: it carries the setup code).
 - **Desktop on first use:** the packages in `usr/share/quotient-os/desktop-packages.txt` (LXQt, labwc, a terminal, an editor; Firefox from the Snap Store, optional) install from the archive the first time the owner asks (about 70 MB to download, 250 MB on disk); Firefox follows from the Snap Store in the background and never holds up the desktop. A polkit rule lets a local, active member of `sudo` start only that unit. Signing in to the desktop needs the owner's password; the kiosk account has none and no SSH. `desktop-session` gives the owner a first panel (the menu, Back to the Mainframe, Files, Terminal, Firefox; no volume applet, since a Mainframe has no sound server) and keeps any later change. Keep `qt6-svg-plugins` in the list: the theme's menu button is an SVG and is blank without it.
-- **If the graphics can't start** (three fast crashes), `kiosk-session` shows the text status on VT 7 instead.
+- **If the graphics can't start** (three fast crashes), `kiosk-session` shows the text status on VT 7 instead. It runs as the kiosk account, so it takes the setup link from `screen.json`.
 - **AppArmor:** Ubuntu restricts unprivileged user namespaces; `etc/apparmor.d/quotient-kiosk` grants one to the kiosk for WebKit's bubblewrap sandbox, as Ubuntu does for GNOME Web.
 
 ## Build

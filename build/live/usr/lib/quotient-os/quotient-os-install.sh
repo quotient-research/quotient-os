@@ -98,5 +98,4 @@ sync
 for m in run dev/pts dev sys proc; do umount -l "$T/$m"; done
 umount "$T/boot/efi"; umount "$T"
 log "Install complete"
-cp "$LOG" /dev/console 2>/dev/null || true
 if [ "$poweroff" = 1 ]; then systemctl poweroff; else systemctl reboot; fi
