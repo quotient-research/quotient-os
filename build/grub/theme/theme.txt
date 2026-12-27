@@ -1,8 +1,10 @@
-# Quotient Mainframe OS boot menu: ink background, the Q mark, Jost title, green selection.
+# Quotient Mainframe OS boot menu: ink background, the Q mark, Jost, green selection.
+# A font name GRUB does not know falls back to another loaded font without a word: every name here is one
+# build-iso.sh makes and grub.cfg loads.
 desktop-color: "#14201A"
 title-text: ""
 terminal-box: "terminal_*.png"
-terminal-font: "Unicode Regular 16"
+terminal-font: "Unifont Regular 16"
 
 + image {
     left = 50%-48
@@ -27,17 +29,17 @@ terminal-font: "Unicode Regular 16"
     align = "center"
     text = "YOUR DATA · YOUR SERVER · YOUR RULES"
     color = "#7FD9AE"
-    font = "Unicode Regular 14"
+    font = "Jost Regular 20"
 }
 + boot_menu {
-    left = 30%
-    top = 52%
-    width = 40%
+    left = 20%
+    top = 22%+215
+    width = 60%
     height = 30%
     item_color = "#E6EEE8"
     selected_item_color = "#14201A"
-    item_font = "Unicode Regular 16"
-    selected_item_font = "Unicode Regular 16"
+    item_font = "Jost Regular 20"
+    selected_item_font = "Jost Regular 20"
     item_height = 34
     item_padding = 4
     item_spacing = 6
@@ -55,5 +57,5 @@ terminal-font: "Unicode Regular 16"
     id = "__timeout__"
     text = "Starting in %d seconds"
     color = "#9FB0A5"
-    font = "Unicode Regular 14"
+    font = "Jost Regular 20"
 }
