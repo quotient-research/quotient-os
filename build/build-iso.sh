@@ -327,13 +327,14 @@ grub-mkimage -O i386-pc -o "$WORK/core.img" -p /boot/grub \
   ls echo test sleep all_video gfxterm font png loadenv
 cat /usr/lib/grub/i386-pc/cdboot.img "$WORK/core.img" > "$ISO_DIR/boot/grub/i386-pc/eltorito.img"
 cp /usr/share/grub/unicode.pf2 "$ISO_DIR/boot/grub/font.pf2" 2>/dev/null || true
-# Menu theme: ink, the Q mark, Jost title (converted to GRUB's pf2), green selection.
+# Menu theme: ink, the Q mark, Jost (converted to GRUB's pf2), green selection. The selection has a border
+# left and right only: the slices above and below are drawn outside the row, over its neighbours.
 THEME=$ISO_DIR/boot/grub/theme; mkdir -p "$THEME"
 cp "$HERE/grub/theme/theme.txt" "$THEME/"
 rsvg-convert -w 96 -h 96 "$HERE/live/etc/calamares/branding/quotient/quotient-mark.svg" -o "$THEME/mark.png"
 rsvg-convert "$HERE/grub/theme/select_c.svg" -o "$THEME/select_c.png"
-for part in n s e w ne nw se sw; do cp "$THEME/select_c.png" "$THEME/select_$part.png"; done
-grub-mkfont -s 30 -o "$THEME/jost30.pf2" "$WORK/Jost[wght].ttf" 2>/dev/null || { log "grub-mkfont failed; title in Unicode"; sed -i 's/font = "Jost Regular 30"/font = "Unicode Regular 16"/' "$THEME/theme.txt"; }
+for part in e w; do cp "$THEME/select_c.png" "$THEME/select_$part.png"; done
+for size in 20 30; do grub-mkfont -s $size -o "$THEME/jost$size.pf2" "$WORK/Jost[wght].ttf"; done
 
 rm -f "$EFI_IMG"; truncate -s 24M "$EFI_IMG"
 mkfs.vfat -F 16 -n EFIBOOT "$EFI_IMG" >/dev/null
