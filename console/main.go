@@ -6,18 +6,19 @@
 // Run as root it also writes what it shows to /run/quotient-os/screen.json,
 // which the screen kiosk reads (the kiosk user cannot ask for the setup code).
 // --no-login is the kiosk's fallback when the graphical screen cannot start:
-// the same window, and keys do nothing.
+// the same window, and keys do nothing. It runs as the kiosk user, so it takes
+// the setup link from that file.
 package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
-	"regexp"
+	"os/user"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,7 +34,7 @@ const (
 	width   = 74
 )
 
-var linkRe = regexp.MustCompile(`https?://[^\s"']+`)
+const screenState = "/run/quotient-os/screen.json"
 
 var noLogin bool
 
@@ -53,7 +54,7 @@ func main() {
 		}
 	}()
 	for {
-		draw()
+		fmt.Print(strings.ReplaceAll(render(collect()), "\n", "\r\n"))
 		select {
 		case <-keys:
 			if noLogin {
@@ -77,15 +78,23 @@ func stty(args ...string) {
 }
 
 type state struct {
-	name, version, health, link string
-	addrs                       []string
-	firstBoot, configured       bool
+	name, version, health string
+	addrs                 []string
+	firstBoot, configured bool
+	httpPort              int
+	claim
+}
+
+// claim is what the root console knows about the Claim and passes on in
+// screen.json. Both fields are empty while the answer isn't known.
+type claim struct {
+	Link    string `json:"link"`
+	Claimed bool   `json:"claimed"`
 }
 
 func collect() state {
 	s := state{}
-	h, _ := os.Hostname()
-	s.name = h
+	s.name, _ = os.Hostname()
 	if b, err := os.ReadFile("/etc/quotient-os-release"); err == nil {
 		s.version = strings.TrimSpace(string(b))
 	}
@@ -102,6 +111,7 @@ func collect() state {
 			}
 		}
 	}
+	s.httpPort = httpPort()
 	switch {
 	case !s.firstBoot:
 		s.health = "first boot: installing the Mainframe software"
@@ -109,77 +119,77 @@ func collect() state {
 		s.health = "setting up (this takes a few minutes)"
 	default:
 		s.health = "starting"
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		req, _ := http.NewRequestWithContext(ctx, "GET", "http://localhost/api/health", nil)
-		if resp, err := http.DefaultClient.Do(req); err == nil {
+		client := http.Client{Timeout: 2 * time.Second}
+		if resp, err := client.Get(fmt.Sprintf("http://localhost:%d/api/health", s.httpPort)); err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
 				s.health = "healthy"
 			}
 		}
 	}
+	if os.Geteuid() != 0 {
+		if b, err := os.ReadFile(screenState); err == nil {
+			_ = json.Unmarshal(b, &s.claim)
+		}
+		return s
+	}
 	if s.configured {
-		if out, err := exec.Command("quotient", "setup-code").Output(); err == nil {
-			if m := linkRe.FindString(string(out)); m != "" {
-				s.link = m
-			}
+		if out, err := exec.Command("quotient", "setup-code", "--json").Output(); err == nil {
+			s.claim = parseSetupCode(out)
 		}
 	}
 	writeScreenState(s)
 	return s
 }
 
-// writeScreenState hands the kiosk what this console shows. Only root can
-// (the directory is root's); anyone else skips it.
+// parseSetupCode reads `quotient setup-code --json`.
+func parseSetupCode(out []byte) claim {
+	var info struct {
+		Claimed     bool   `json:"claimed"`
+		SetupLink   string `json:"setup_link"`
+		SetupLinkIP string `json:"setup_link_ip"`
+	}
+	_ = json.Unmarshal(out, &info)
+	if info.SetupLink == "" {
+		info.SetupLink = info.SetupLinkIP
+	}
+	return claim{Link: info.SetupLink, Claimed: info.Claimed}
+}
+
+// httpPort is the web port chosen with `quotient configure --set http_port=`.
+func httpPort() int {
+	b, _ := os.ReadFile("/var/lib/quotient/http-port")
+	if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+		return n
+	}
+	return 80
+}
+
+// writeScreenState hands the kiosk what this console shows.
 func writeScreenState(s state) {
-	if os.Geteuid() != 0 {
-		return
-	}
-	const dir = "/run/quotient-os"
-	b, err := json.Marshal(map[string]any{
+	b, _ := json.Marshal(map[string]any{
 		"name": s.name, "version": s.version, "health": s.health,
-		"healthy": s.health == "healthy", "link": s.link, "addresses": s.addrs,
+		"healthy": s.health == "healthy", "link": s.Link, "claimed": s.Claimed,
+		"addresses": s.addrs, "http_port": s.httpPort,
 	})
-	if err != nil {
-		return
-	}
-	tmp := dir + "/.screen.json"
+	tmp := screenState + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o640); err != nil {
 		return
 	}
 	// Readable by the kiosk user's group only: it carries the setup code.
-	if g, err := lookupGroup("quotient-kiosk"); err == nil {
-		_ = os.Chown(tmp, 0, g)
+	if g, err := user.LookupGroup("quotient-kiosk"); err == nil {
+		gid, _ := strconv.Atoi(g.Gid)
+		_ = os.Chown(tmp, 0, gid)
 	}
-	_ = os.Rename(tmp, dir+"/screen.json")
+	_ = os.Rename(tmp, screenState)
 }
 
-// lookupGroup reads /etc/group (os/user needs cgo for NSS; plain files do).
-func lookupGroup(name string) (int, error) {
-	b, err := os.ReadFile("/etc/group")
-	if err != nil {
-		return 0, err
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Split(line, ":")
-		if len(f) >= 3 && f[0] == name {
-			var gid int
-			if _, err := fmt.Sscanf(f[2], "%d", &gid); err == nil {
-				return gid, nil
-			}
-		}
-	}
-	return 0, fmt.Errorf("no group %s", name)
-}
-
-func draw() {
-	s := collect()
+func render(s state) string {
 	var b strings.Builder
 	b.WriteString("\033[2J\033[H\n")
 	// Title bar: green with an ink label, like the kit's window title bar.
 	title := " QUOTIENT MAINFRAME · " + strings.ToUpper(s.name) + " "
-	b.WriteString("  " + onGreen + ink + bold + pad(title, width) + reset + "\n")
+	b.WriteString("  " + onGreen + ink + bold + fmt.Sprintf("%-*s", width, title) + reset + "\n")
 	b.WriteString("  " + strings.Repeat("─", width) + "\n")
 	row := func(label, value string) {
 		b.WriteString(fmt.Sprintf("  %s%-10s%s %s\n", dim, label, reset, value))
@@ -199,31 +209,27 @@ func draw() {
 	row("Status", dot+" "+s.health)
 	b.WriteString("\n")
 	switch {
-	case s.link != "":
+	case s.Link != "":
 		b.WriteString("  " + bold + "Not claimed yet." + reset + " Open the Terminal app on your phone and scan this code,\n")
 		b.WriteString("  or open the link on a computer on the same network:\n\n")
-		b.WriteString("  " + green + s.link + reset + "\n\n")
-		if out, err := exec.Command("qrencode", "-t", "ANSIUTF8", "-m", "1", s.link).Output(); err == nil {
+		b.WriteString("  " + green + s.Link + reset + "\n\n")
+		if out, err := exec.Command("qrencode", "-t", "ANSIUTF8", "-m", "1", s.Link).Output(); err == nil {
 			for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
 				b.WriteString("    " + line + "\n")
 			}
 		}
-	case s.health == "healthy":
+	case s.Claimed && s.health == "healthy":
 		b.WriteString("  This Mainframe is claimed. Open the Terminal app on your phone to use it.\n")
+	case s.Claimed:
+		b.WriteString("  This Mainframe is claimed. Wait until its status is healthy, then open the\n")
+		b.WriteString("  Terminal app on your phone to use it.\n")
 	default:
-		b.WriteString("  The setup code appears here when the Mainframe is ready.\n")
+		b.WriteString("  If this Mainframe isn't claimed yet, its setup code appears here when it's ready.\n")
 	}
 	hint := " · press any key to sign in"
 	if noLogin {
 		hint = " · the console on Ctrl+Alt+F1 has a login"
 	}
 	b.WriteString("\n  " + dim + s.version + hint + reset + "\n")
-	fmt.Print(strings.ReplaceAll(b.String(), "\n", "\r\n"))
-}
-
-func pad(s string, n int) string {
-	if l := len([]rune(s)); l < n {
-		return s + strings.Repeat(" ", n-l)
-	}
-	return s
+	return b.String()
 }

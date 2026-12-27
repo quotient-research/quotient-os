@@ -12,6 +12,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: console/go.mod
       - name: ShellCheck and bash -n
         run: |
           sudo apt-get install -y -qq shellcheck >/dev/null
@@ -20,6 +24,8 @@ jobs:
           shellcheck -S warning -e SC1091,SC2016,SC2029,SC2154,SC2046,SC2024 $files
       - name: Kiosk (Python)
         run: python3 -m py_compile build/rootfs/usr/lib/quotient-os/kiosk
+      - name: Console (Go)
+        run: cd console && go vet . && go test .
       - name: Calamares and harness YAML
         run: |
           python3 - <<'EOF'

@@ -11,7 +11,7 @@ greetd; logging out of that session brings this screen back.
                           session by desktop-session; exits 0 when installed
 
 Only http://localhost is reachable; there is no context menu, no developer
-tools, no new windows. Web storage persists (in the kiosk account's home): a
+tools, no new windows, no downloads. Web storage persists (in the kiosk account's home): a
 Quotient ID made here with "I'm new to Quotient" lives in it, and losing it
 would lock the owner out.
 """
@@ -34,7 +34,6 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
-HOME_URL = "http://localhost/"
 SCREEN_STATE = "/run/quotient-os/screen.json"
 INSTALL_STATE = "/run/quotient-os/desktop-install.json"
 DESKTOP_MARK = "/var/lib/quotient-os/desktop-installed"
@@ -42,27 +41,29 @@ DESKTOP_SESSION = "/usr/lib/quotient-os/desktop-session"
 MARK_PNG = "/usr/share/quotient-os/quotient-mark-56.png"  # made from the SVG at build time
 ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
+# The light palette in the design system's THEME.md, like the installer's stylesheet.qss.
 CSS = """
-window { background: #faf9f5; color: #14201b; font-family: "IBM Plex Sans"; }
-.titlebar { background: #2ecc87; border-bottom: 2px solid #14201b; padding: 8px 16px; }
+window { background: #fbfaf6; color: #14201a; font-family: "IBM Plex Sans"; }
+.titlebar { background: #2fcf87; border-bottom: 2px solid #14201a; padding: 8px 16px; }
 .titlebar-label { font-family: "IBM Plex Mono"; font-weight: 500; font-size: 13px;
-                  letter-spacing: 3px; color: #14201b; }
-button.q { background: #ffffff; color: #14201b; border: 2px solid #14201b; border-radius: 10px;
-           padding: 6px 16px; font-weight: 600; box-shadow: 0 3px 0 #14201b; }
-button.q:hover { background: #f1efe7; }
-button.q.primary { background: #2ecc87; }
-button.q.primary:disabled { background: #cfeee0; color: #5b6660; }
-.panel { background: #ffffff; border: 2px solid #14201b; border-radius: 14px;
-         box-shadow: 0 6px 0 #14201b; padding: 32px; }
-.eyebrow { font-family: "IBM Plex Mono"; font-size: 12px; letter-spacing: 3px; color: #1f9e64; }
+                  letter-spacing: 3px; color: #14201a; }
+button.q { background: #ffffff; color: #14201a; border: 2px solid #14201a; border-radius: 10px;
+           padding: 6px 16px; font-weight: 600; box-shadow: 0 3px 0 #14201a; }
+button.q:hover { background: #f2f1e9; }
+button.q.primary { background: #2fcf87; }
+button.q.primary:disabled { background: #cff2e2; color: #58645c; }
+.panel { background: #ffffff; border: 2px solid #14201a; border-radius: 14px;
+         box-shadow: 0 6px 0 #14201a; padding: 32px; }
+.eyebrow { font-family: "IBM Plex Mono"; font-size: 12px; letter-spacing: 3px; color: #145739; }
 .title { font-family: "Jost"; font-weight: 700; font-size: 30px; }
-.body { font-size: 16px; color: #3d4842; }
-.muted { color: #5b6660; font-size: 14px; }
-.error { color: #b3261e; font-size: 15px; }
-entry { min-height: 40px; border: 2px solid #14201b; border-radius: 10px; padding: 0 12px;
+.body { font-size: 16px; color: #45514a; }
+.muted { color: #58645c; font-size: 14px; }
+.notice { background: #fff8df; border-bottom: 2px solid #14201a; padding: 10px 16px; font-size: 15px; }
+.error { color: #a8502f; font-size: 15px; }
+entry { min-height: 40px; border: 2px solid #14201a; border-radius: 10px; padding: 0 12px;
         background: #ffffff; font-size: 16px; }
-progressbar trough { min-height: 14px; border: 2px solid #14201b; border-radius: 8px; background: #f1efe7; }
-progressbar progress { min-height: 14px; border-radius: 6px; background: #2ecc87; }
+progressbar trough { min-height: 14px; border: 2px solid #14201a; border-radius: 8px; background: #f2f1e9; }
+progressbar progress { min-height: 14px; border-radius: 6px; background: #2fcf87; }
 """
 
 
@@ -74,12 +75,21 @@ def read_json(path):
         return {}
 
 
-def on_localhost(link):
+def on_localhost(link, port):
     """The setup link names the Mainframe on the LAN (http://NAME.local/setup?code=...).
     The screen is the Mainframe: open the same page on localhost, which the
-    navigation policy allows and browsers treat as a secure context."""
+    navigation policy allows and browsers treat as a secure context. An empty
+    link is the home page."""
     u = urlparse(link)
-    return urlunparse(("http", "localhost", u.path or "/", "", u.query, ""))
+    host = "localhost" if port == 80 else f"localhost:{port}"
+    return urlunparse(("http", host, u.path or "/", "", u.query, ""))
+
+
+def changed_at(path):
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return None
 
 
 def owner_name():
@@ -186,6 +196,7 @@ class Kiosk(Gtk.Application):
     def __init__(self):
         super().__init__(application_id="com.quotient.Kiosk", flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.loaded = None  # what the web view was last pointed at: "link" or "home"
+        self.port = 80
 
     def do_activate(self):
         win = Gtk.ApplicationWindow(application=self, decorated=False)
@@ -195,6 +206,10 @@ class Kiosk(Gtk.Application):
         desktop.connect("clicked", lambda *_: self.show_signin())
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         outer.append(titlebar(desktop))
+        self.notice = label("Files can't be saved on this screen. If this was your recovery phrase, "
+                            "write it down on paper instead.", "notice")
+        self.notice.set_visible(False)
+        outer.append(self.notice)
         self.stack = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
         outer.append(self.stack)
         win.set_child(outer)
@@ -213,8 +228,9 @@ class Kiosk(Gtk.Application):
 
     # --- the web app -------------------------------------------------------
     def build_web(self):
-        self.web = WebKit.WebView(network_session=WebKit.NetworkSession.get_default(),
-                                  vexpand=True, hexpand=True)
+        session = WebKit.NetworkSession.get_default()
+        session.connect("download-started", self.on_download)
+        self.web = WebKit.WebView(network_session=session, vexpand=True, hexpand=True)
         s = self.web.get_settings()
         s.set_enable_developer_extras(False)
         s.set_javascript_can_open_windows_automatically(False)
@@ -235,6 +251,13 @@ class Kiosk(Gtk.Application):
                 decision.ignore()
                 return True
         return False
+
+    def on_download(self, _session, download):
+        """WebKit would save the file in the kiosk account's home, where the owner
+        can't get it and a recovery phrase would stay on the disk in plain text."""
+        download.cancel()
+        self.notice.set_visible(True)
+        GLib.timeout_add_seconds(20, self.notice.set_visible, False)
 
     def on_load_failed(self, *_):
         self.loaded = None  # try again on the next refresh
@@ -270,9 +293,10 @@ class Kiosk(Gtk.Application):
         # Unclaimed: the setup link opens the web app's own claim page (its
         # "use your phone" step shows the QR code). Once claimed, the home page.
         want = "link" if st.get("link") else "home"
-        if self.loaded is None or (want == "link" and self.loaded != "link"):
-            self.web.load_uri(on_localhost(st["link"]) if want == "link" else HOME_URL)
-            self.loaded = want
+        port = st.get("http_port", 80)
+        if self.loaded is None or port != self.port or (want == "link" and self.loaded != "link"):
+            self.web.load_uri(on_localhost(st.get("link") or "", port))
+            self.loaded, self.port = want, port
         self.stack.set_visible_child_name("web")
         return True
 
@@ -331,6 +355,8 @@ class Kiosk(Gtk.Application):
         return False
 
     def do_signin(self):
+        if not self.signin_btn.get_sensitive():
+            return  # a sign-in is running: a second one would make greetd cancel it
         user, pw = self.user.get_text().strip(), self.password.get_text()
         if not user or not pw:
             self.signin_error.set_text("Enter the account name and its password.")
@@ -397,10 +423,8 @@ class Installer(Gtk.Application):
         outer.append(centered(panel))
         win.set_child(outer)
         win.present()
-        try:
-            os.unlink(INSTALL_STATE)
-        except OSError:
-            pass
+        # The last attempt's state stays until the service writes a new one.
+        self.old_state = changed_at(INSTALL_STATE)
         started = subprocess.run(["systemctl", "start", "--no-block", "quotient-desktop-install.service"],
                                  capture_output=True, text=True)
         if started.returncode != 0:
@@ -410,7 +434,7 @@ class Installer(Gtk.Application):
         GLib.timeout_add(700, self.poll)
 
     def poll(self):
-        st = read_json(INSTALL_STATE)
+        st = read_json(INSTALL_STATE) if changed_at(INSTALL_STATE) != self.old_state else {}
         if not st and time.monotonic() - self.started > 20:
             unit = subprocess.run(["systemctl", "is-failed", "quotient-desktop-install.service"],
                                   capture_output=True, text=True).stdout.strip()
