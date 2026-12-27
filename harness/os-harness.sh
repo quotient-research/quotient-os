@@ -82,6 +82,9 @@ fi
 SSH_TARGET=""; SSH_PORT=22; SSH_AUTH=()
 ssh_vm() { "${SSH_AUTH[@]}" ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" "$SSH_TARGET" "$@"; }
 sudo_vm() { "${SSH_AUTH[@]}" ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" "$SSH_TARGET" "echo '$PASS' | sudo -S -p '' $*"; }
+# Use this after ssh_vm and sudo_vm, not `grep -q`: that stops reading at the first match, and an ssh that still has
+# output to write then fails, which pipefail turns into a failed check.
+has() { grep "$@" >/dev/null; }
 wait_for() { # wait_for SECONDS DESCRIPTION CMD...
   local t=$1 d=$2; shift 2
   local start; start=$(date +%s)
@@ -97,7 +100,7 @@ checks() { # checks ID SECUREBOOT(true|false)
   local id=$1 sb=$2
   [ "$(ssh_vm hostname)" = "$NAME" ] && pass "$id hostname $NAME" || fail "$id hostname is $(ssh_vm hostname)"
   if [ "$sb" = true ]; then
-    sudo_vm "od -An -t u1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c" | grep -q ' 1$' \
+    sudo_vm "od -An -t u1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c" | has ' 1$' \
       && pass "$id booted with Secure Boot on" || fail "$id Secure Boot not reported on"
   fi
   ssh_vm 'test -f /var/lib/snapd/seed/seed.yaml' && pass "$id snap seed present" || fail "$id no snap seed"
@@ -110,20 +113,20 @@ checks() { # checks ID SECUREBOOT(true|false)
   ssh_vm 'test -x /usr/bin/quotient' && pass "$id quotient-server-tools installed" || fail "$id no quotient CLI"
   wait_for 1500 "mainframe healthy (/api/health 200)" ssh_vm 'test -f /var/lib/quotient/.configured && curl -s -o /dev/null -w "%{http_code}" http://localhost/api/health | grep -q 200' \
     && pass "$id healthy" || fail "$id not healthy"
-  sudo_vm "quotient setup-code" 2>/dev/null | grep -q 'http://' && pass "$id setup code present" || fail "$id no setup code"
-  sudo_vm "ufw status" | grep -q 'Status: active' && pass "$id ufw active" || fail "$id ufw not active"
-  sudo_vm "ufw status" | grep -qE '^80(/tcp)? ' && pass "$id ufw allows 80" || fail "$id ufw has no 80 allow"
-  ssh_vm 'systemctl is-active quotient-console.service' | grep -q active && pass "$id status console on tty1" || fail "$id console not active"
+  sudo_vm "quotient setup-code" 2>/dev/null | has 'http://' && pass "$id setup code present" || fail "$id no setup code"
+  sudo_vm "ufw status" | has 'Status: active' && pass "$id ufw active" || fail "$id ufw not active"
+  sudo_vm "ufw status" | has -E '^80(/tcp)? ' && pass "$id ufw allows 80" || fail "$id ufw has no 80 allow"
+  ssh_vm 'systemctl is-active quotient-console.service' | has -x active && pass "$id status console on tty1" || fail "$id console not active"
   # is-active exits 3 for an inactive unit; compare the text, don't pipe (pipefail).
   [ "$(ssh_vm 'systemctl is-active getty@tty1.service' || true)" = inactive ] && pass "$id no getty on tty1" || fail "$id getty on tty1"
   # dpkg-query lists packages it merely knows about; keep only installed ones.
   TELEM=$(ssh_vm "dpkg-query -W -f='\${Package} \${db:Status-Status}\n' ubuntu-report apport whoopsie popularity-contest ubuntu-advantage-tools ubuntu-pro-client 2>/dev/null | awk '\$2==\"installed\"{printf \"%s \", \$1}'" || true)
   [ -z "$TELEM" ] && pass "$id no telemetry packages" || fail "$id telemetry packages: $TELEM"
-  ssh_vm 'systemctl is-active NetworkManager avahi-daemon ssh' | grep -vq active && fail "$id a base service is down" || pass "$id NetworkManager, Avahi, SSH active"
+  ssh_vm 'systemctl is-active NetworkManager avahi-daemon ssh' | has -vx active && fail "$id a base service is down" || pass "$id NetworkManager, Avahi, SSH active"
   ssh_vm 'test -f /etc/quotient/install.conf && grep -q "^http_port=80" /etc/quotient/install.conf' && pass "$id install.conf preseeded" || fail "$id install.conf missing"
   ssh_vm 'test ! -e /usr/bin/calamares && test ! -e /usr/lib/quotient-os/quotient-os-install.sh' && pass "$id no live-layer files on disk" || fail "$id live files leaked into the install"
   ssh_vm 'test ! -d /usr/lib/firmware/qcom && test ! -d /usr/lib/firmware/nvidia' && pass "$id trimmed firmware absent" || fail "$id trimmed firmware present"
-  ssh_vm 'apt-config dump APT::Periodic::Unattended-Upgrade' | grep -q '"1"' && pass "$id automatic security updates on" || fail "$id automatic security updates off"
+  ssh_vm 'apt-config dump APT::Periodic::Unattended-Upgrade' | has '"1"' && pass "$id automatic security updates on" || fail "$id automatic security updates off"
   # The screen: greetd runs the kiosk on VT 7; the status console stays on VT 1.
   [ "$(ssh_vm 'systemctl is-active greetd' || true)" = active ] && pass "$id greetd active" || fail "$id greetd not active"
   wait_for 180 "kiosk running" ssh_vm 'pgrep -u quotient-kiosk -f /usr/lib/quotient-os/kiosk' \
@@ -131,7 +134,7 @@ checks() { # checks ID SECUREBOOT(true|false)
   ssh_vm 'pgrep -u quotient-kiosk -f "console --no-login"' >/dev/null && fail "$id kiosk fell back to the text console" || true
   [ "$(ssh_vm 'id -u quotient-kiosk' || true)" = 59000 ] && pass "$id kiosk uid 59000 (not a container uid)" || fail "$id kiosk uid is $(ssh_vm 'id -u quotient-kiosk')"
   [ "$(ssh_vm 'systemctl is-enabled sleep.target' || true)" = masked ] && pass "$id sleep masked" || fail "$id sleep.target not masked"
-  sudo_vm "stat -c '%a %G' /run/quotient-os/screen.json" | grep -q '^640 quotient-kiosk$' && pass "$id screen.json private to the kiosk" || fail "$id screen.json missing or readable by all"
+  sudo_vm "stat -c '%a %G' /run/quotient-os/screen.json" | has '^640 quotient-kiosk$' && pass "$id screen.json private to the kiosk" || fail "$id screen.json missing or readable by all"
   ssh_vm 'test ! -e /var/lib/quotient-os/desktop-installed && ! dpkg -s lxqt-session >/dev/null 2>&1' && pass "$id no desktop until asked" || fail "$id desktop present before first use"
 
   log "Reboot"
@@ -283,7 +286,7 @@ kiosk_flow() {
   ssh_vm 'test -e /usr/lib/x86_64-linux-gnu/qt6/plugins/imageformats/libqsvg.so && grep -E "^plugins=" ~/.config/lxqt/panel.conf | grep fancymenu | grep -q quicklaunch' \
     && pass "O2 panel has its menu and launchers" || fail "O2 panel without menu or launchers"
   # Kept on: the Mainframe stays healthy with the desktop up.
-  ssh_vm 'curl -s -o /dev/null -w "%{http_code}" http://localhost/api/health' | grep -q 200 && pass "O2 healthy with the desktop up" || fail "O2 unhealthy with the desktop up"
+  ssh_vm 'curl -s -o /dev/null -w "%{http_code}" http://localhost/api/health' | has 200 && pass "O2 healthy with the desktop up" || fail "O2 unhealthy with the desktop up"
   { ssh_vm 'free -m'; ssh_vm 'snap list firefox 2>&1 || echo "firefox: still installing"'; } > "$LOGS/O2-free-desktop.txt" 2>&1 || true
   # Log out: end the owner's graphical session (not the SSH one we're using).
   local sid
