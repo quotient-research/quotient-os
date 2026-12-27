@@ -30,6 +30,7 @@ done
 log() { printf '\033[1;32m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 [ -s "$ISO" ] || die "no ISO at '$ISO'"
+COMMIT=$(git -C "$(dirname "$0")" rev-parse HEAD)
 DIR=$(cd "$(dirname "$ISO")" && pwd); NAME=$(basename "$ISO")
 # quotient-mainframe-os-<version>-<channel>-amd64.iso
 VERSION=$(echo "$NAME" | sed -n 's/^quotient-mainframe-os-\(.*\)-\(stable\|preview\|dev\)-amd64\.iso$/\1/p')
@@ -97,7 +98,8 @@ if [ "$RELEASE" = 1 ]; then
     gh release upload "$TAG" SHA256SUMS $SIGFILE latest.json --clobber --repo "$REPO" >/dev/null
   else
     PRE=(); [ "$CHANNEL" = stable ] || PRE=(--prerelease)
-    gh release create "$TAG" SHA256SUMS $SIGFILE latest.json --repo "$REPO" \
+    # --target: without it GitHub tags the default branch, not what this image was built from.
+    gh release create "$TAG" SHA256SUMS $SIGFILE latest.json --repo "$REPO" --target "$COMMIT" \
       --title "Quotient Mainframe OS $VERSION" --notes "$NOTES" "${PRE[@]}" >/dev/null
   fi
 fi
