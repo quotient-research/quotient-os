@@ -15,6 +15,13 @@ DEB=$(ls /var/lib/quotient-os/quotient-server-tools_*.deb | sort -V | tail -1)
 for _ in $(seq 1 60); do snap list microk8s >/dev/null 2>&1 && break; sleep 5; done
 snap list microk8s || echo "warning: MicroK8s not seeded; configure will download it"
 
+# First setup gives one account control of MicroK8s, which is as good as root: SUDO_USER, or else the first account in
+# /etc/passwd with a person's uid. Here that is the screen's (quotient-kiosk, 59000), made before the owner's.
+OWNER=$(awk -F: '$3 >= 1000 && $3 < 59000 { print $1; exit }' /etc/passwd)
+mkdir -p /etc/systemd/system/quotient-configure.service.d
+printf '[Service]\nEnvironment="SUDO_USER=%s"\n' "$OWNER" > /etc/systemd/system/quotient-configure.service.d/owner.conf
+systemctl daemon-reload
+
 export DEBIAN_FRONTEND=noninteractive
 apt-get install -y -qq "$DEB"
 touch "$MARK"
