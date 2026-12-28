@@ -60,6 +60,8 @@ Builds share one APT cache in the work directory, so only new packages are downl
 
 Only one harness VM runs at a time on ep-ai (shared rule with the quotient-server install harness). O2 uses the host's own QEMU because LXD's build has no VNC; it needs `qemu-system-x86 ovmf vncsnapshot sshpass` and `pipx install vncdotool` on the host.
 
+A run deletes its VMs, test disk and ISO copy (about 9 GB with O2) when it ends, and keeps the logs and screenshots. `--keep` leaves everything to look at; `os-harness.sh clean` on the host removes it afterwards.
+
 Pull requests run `lint.yml` (ShellCheck, YAML, package lists, unit files). Test ISOs are built on ep-ai; released ISOs by `release.yml`.
 
 ## Release
