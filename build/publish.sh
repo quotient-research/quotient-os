@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
     --no-sign) SIGN=0; shift ;;
     --no-upload) UPLOAD=0; shift ;;
     --no-release) RELEASE=0; shift ;;
-    -h|--help) sed -n 2,12p "$0"; exit 0 ;;
+    -h|--help) sed '1d;/^#/!Q' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -36,8 +36,13 @@ DIR=$(cd "$(dirname "$ISO")" && pwd); NAME=$(basename "$ISO")
 VERSION=$(echo "$NAME" | sed -n 's/^quotient-mainframe-os-\(.*\)-\(stable\|preview\|dev\)-amd64\.iso$/\1/p')
 CHANNEL=$(echo "$NAME" | sed -n 's/^quotient-mainframe-os-.*-\(stable\|preview\|dev\)-amd64\.iso$/\1/p')
 [ -n "$VERSION" ] && [ -n "$CHANNEL" ] || die "ISO name must be quotient-mainframe-os-<version>-<channel>-amd64.iso"
+# One version can be published on several channels: each gets its own folder and tag.
+case "$VERSION" in *-preview|*-dev) die "version '$VERSION' ends in a channel name, so it would replace that channel's files" ;; esac
+REL=$VERSION; [ "$CHANNEL" = stable ] || REL="$VERSION-$CHANNEL"
+TAG="v$REL"
 PACKAGE=$(xorriso -indev "$ISO" -osirrox on -extract /.disk/quotient-os "$DIR/.disk-quotient-os" >/dev/null 2>&1 \
   && awk -F= '/^package=/{print $2}' "$DIR/.disk-quotient-os"; rm -f "$DIR/.disk-quotient-os")
+[ -n "$PACKAGE" ] || die "can't read the package version from $NAME (is xorriso installed, and the ISO complete?)"
 SIZE=$(stat -c %s "$ISO")
 
 cd "$DIR"
@@ -62,21 +67,21 @@ cat > latest.json <<EOF2
   "channel": "$CHANNEL",
   "package": "$PACKAGE",
   "published": "$PUBLISHED",
-  "iso": { "url": "$BASE/$VERSION/$NAME", "file": "$NAME", "size": $SIZE, "sha256": "$SHA" },
-  "checksums": { "url": "$BASE/$VERSION/SHA256SUMS", "signature": "$BASE/$VERSION/SHA256SUMS.gpg" },
-  "release": "https://github.com/$REPO/releases/tag/v$VERSION"
+  "iso": { "url": "$BASE/$REL/$NAME", "file": "$NAME", "size": $SIZE, "sha256": "$SHA" },
+  "checksums": { "url": "$BASE/$REL/SHA256SUMS", "signature": "$BASE/$REL/SHA256SUMS.gpg" },
+  "release": "https://github.com/$REPO/releases/tag/$TAG"
 }
 EOF2
 
 if [ "$UPLOAD" = 1 ]; then
   [ -n "$KEY" ] || die "no storage key (--key or AZURE_STORAGE_KEY)"
   command -v az >/dev/null || die "az is not installed"
-  log "Uploading to $BASE/$VERSION/"
+  log "Uploading to $BASE/$REL/"
   az storage container create --name "$CONTAINER" --public-access blob \
     --account-name "$ACCOUNT" --account-key "$KEY" --only-show-errors >/dev/null
   for f in "$NAME" SHA256SUMS $SIGFILE; do
     case "$f" in *.iso) CT=application/octet-stream ;; *.gpg) CT=application/pgp-signature ;; *) CT="text/plain; charset=utf-8" ;; esac
-    az storage blob upload --file "$f" --name "$VERSION/$f" --container-name "$CONTAINER" \
+    az storage blob upload --file "$f" --name "$REL/$f" --container-name "$CONTAINER" \
       --account-name "$ACCOUNT" --account-key "$KEY" --content-type "$CT" \
       --content-cache-control "public, max-age=31536000, immutable" --overwrite --only-show-errors >/dev/null
   done
@@ -85,17 +90,17 @@ if [ "$UPLOAD" = 1 ]; then
   az storage blob upload --file latest.json --name "$LATEST" --container-name "$CONTAINER" \
     --account-name "$ACCOUNT" --account-key "$KEY" --content-type "application/json" \
     --content-cache-control "public, max-age=300" --overwrite --only-show-errors >/dev/null
-  log "ISO: $BASE/$VERSION/$NAME"
+  log "ISO: $BASE/$REL/$NAME"
 fi
 
 if [ "$RELEASE" = 1 ]; then
   command -v gh >/dev/null || die "gh is not installed"
-  TAG="v$VERSION"; [ "$CHANNEL" = stable ] || TAG="v$VERSION-$CHANNEL"
   log "GitHub Release $TAG"
   NOTES=$(printf 'Quotient Mainframe OS %s (%s channel, installs quotient-server-tools %s).\n\nISO: %s\nsha256: `%s`\n\nVerify: `gpg --verify SHA256SUMS.gpg SHA256SUMS && sha256sum -c SHA256SUMS` with the Quotient APT key `%s`.\n' \
-    "$VERSION" "$CHANNEL" "$PACKAGE" "$BASE/$VERSION/$NAME" "$SHA" "$REPO_KEY_FPR")
+    "$VERSION" "$CHANNEL" "$PACKAGE" "$BASE/$REL/$NAME" "$SHA" "$REPO_KEY_FPR")
   if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release upload "$TAG" SHA256SUMS $SIGFILE latest.json --clobber --repo "$REPO" >/dev/null
+    gh release edit "$TAG" --notes "$NOTES" --repo "$REPO" >/dev/null
   else
     PRE=(); [ "$CHANNEL" = stable ] || PRE=(--prerelease)
     # --target: without it GitHub tags the default branch, not what this image was built from.

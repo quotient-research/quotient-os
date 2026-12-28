@@ -51,6 +51,7 @@ jobs:
           echo "Quotient Mainframe OS $V (${{ inputs.channel }})" >> "$GITHUB_STEP_SUMMARY"
       - name: Build the ISO
         run: |
+          set -o pipefail   # or a failed build passes on tail's exit code and gets published
           sudo PATH="$PATH" ./build/build-iso.sh --channel "${{ inputs.channel }}" \
             --version "${{ steps.v.outputs.version }}" --work /mnt/quotient-os --out "$PWD/out" \
             | grep -v '^\s*$' | tail -n 200
