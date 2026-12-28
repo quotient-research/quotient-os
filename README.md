@@ -46,11 +46,11 @@ sudo ./build/build-iso.sh --channel dev           # what we test
 ./harness/run-remote.sh --channel dev --scenarios O1,O3            # full build + O1, O3 on ep-ai, detached
 ./harness/run-remote.sh --build keep-chroot --scenarios O2         # package/overlay change, then the GUI run
 ./harness/run-remote.sh --build none --scenarios O1                # the last ISO again
-./harness/run-remote.sh --attach <stamp>                           # follow
+./harness/run-remote.sh --attach <stamp>                           # follow the build, then the run
 ./harness/run-remote.sh --collect <stamp>                          # logs and O2 screenshots → harness/logs/<stamp>/
 ```
 
-`--build keep-chroot` reuses the debootstrap chroot (about 8 minutes); `from-boot` reuses the squashfs images (GRUB, EFI and answers only, about 2 minutes).
+Builds share one APT cache in the work directory, so only new packages are downloaded. `--build keep-chroot` also reuses the debootstrap chroot (about 8 minutes); `from-boot` reuses the squashfs images (GRUB, EFI and answers only, about 2 minutes).
 
 | | Scenario | Pass means |
 |---|---|---|
@@ -67,8 +67,8 @@ Pull requests run `lint.yml` (ShellCheck, YAML, package lists, unit files). Test
 Run the **release** workflow (Actions → release → Run workflow) with the version (default: today's date) and the channel (default: stable). On a GitHub runner it builds the ISO (about 25 minutes), then `build/publish.sh`:
 
 1. writes `SHA256SUMS` and signs it with the Quotient APT key (`SHA256SUMS.gpg`, the key users already trust for packages);
-2. uploads the ISO and the checksum files to the website's Azure storage, container `mainframe-os`, under `<version>/`, and writes `latest.json` (version, URL, size, sha256) that the website's download page reads: `https://stquotientwebprod.blob.core.windows.net/mainframe-os/latest.json`. Only a stable build moves `latest.json`; other channels write `latest-<channel>.json`;
-3. creates the GitHub Release `v<version>` with the checksum files and the download URL (the ISO itself lives in Azure).
+2. uploads the ISO and the checksum files to the website's Azure storage, container `mainframe-os`, under `<version>/` (`<version>-<channel>/` for preview and dev), and writes `latest.json` (version, URL, size, sha256) that the website's download page reads: `https://stquotientwebprod.blob.core.windows.net/mainframe-os/latest.json`. Only a stable build moves `latest.json`; other channels write `latest-<channel>.json`;
+3. creates the GitHub Release `v<version>` (`v<version>-<channel>` for preview and dev) with the checksum files and the download URL (the ISO itself lives in Azure). Publishing a version again replaces its files and its release notes.
 
 Secrets: `GPG_PRIVATE_KEY` (the APT signing key, the same secret quotient-server CI holds), `AZURE_STORAGE_ACCOUNT_NAME`, `AZURE_STORAGE_ACCOUNT_KEY`. With `publish` off the workflow only builds and prints the checksum.
 

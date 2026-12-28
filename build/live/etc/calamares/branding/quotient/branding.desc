@@ -12,6 +12,8 @@ strings:
   shortProductName: Quotient
   versionedName: Quotient Mainframe
   shortVersionedName: Quotient Mainframe
+  # Becomes GRUB_DISTRIBUTOR. Ubuntu's GRUB and shim updates write to the EFI folder named after its first word,
+  # so any other name leaves the files the computer boots from without security fixes.
   bootloaderEntryName: ubuntu
 images:
   productLogo: quotient-mark-64.png

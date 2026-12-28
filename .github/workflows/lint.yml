@@ -44,4 +44,8 @@ jobs:
           done
       - name: systemd units
         run: |
-          for u in $(git ls-files 'build/*/usr/lib/systemd/system/*.service'); do systemd-analyze verify --man=no "$u" 2>&1 | grep -v "Unit .* not found\|Command .* is not executable\|Failed to create" || true; done
+          bad=0
+          for u in $(git ls-files 'build/*/usr/lib/systemd/system/*.service'); do
+            systemd-analyze verify --man=no "$u" 2>&1 | grep -v "Unit .* not found\|Command .* is not executable\|Failed to create" && bad=1
+          done
+          exit $bad

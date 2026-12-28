@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --keep-chroot) KEEP_CHROOT=1; shift ;;
     --version) VERSION="$2"; shift 2 ;;
-    -h|--help) sed -n 2,20p "$0"; exit 0 ;;
+    -h|--help) sed '1d;/^#/!Q' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -102,7 +102,7 @@ in_chroot() {
 
 leave_chroot() {
   local root=$1
-  rm -f "$root/usr/sbin/policy-rc.d"
+  rm -f "$root/usr/sbin/policy-rc.d" "$root"/var/cache/apt/*.bin   # apt's package index, ~100 MB an image doesn't need
   mountpoint -q "$root/var/cache/apt/archives" && umount -l "$root/var/cache/apt/archives"
   for m in run dev/pts dev sys proc; do
     mountpoint -q "$root/$m" && umount -l "$root/$m"
@@ -118,7 +118,7 @@ fi
 
 if [ "$FROM_BOOT" = 1 ]; then
   [ -f "$ISO_DIR/live/20-live.squashfs" ] || die "no squashfs images at $ISO_DIR/live to reuse"
-  read -r _ VERSION CHANNEL _ DEB_VERSION < <(tr -d '(),' < "$CHROOT/etc/quotient-os-release")
+  read -r _ _ _ VERSION CHANNEL _ DEB_VERSION < <(tr -d '(),' < "$CHROOT/etc/quotient-os-release")
   log "Reusing images (Quotient Mainframe OS $VERSION, $CHANNEL, package $DEB_VERSION)"
 fi
 
@@ -238,15 +238,19 @@ cp -a "$HERE/rootfs/." "$CHROOT/"
 chmod +x "$CHROOT"/usr/lib/quotient-os/*
 
 log "Brand assets: Jost (OFL), the Q mark as PNG, the Plymouth theme, the status console"
-# Jost is not packaged; IBM Plex is (fonts-ibm-plex). Fetched once
-# into the work dir, pinned by sha256 so a changed upstream file stops the build.
+# Jost is not packaged; IBM Plex is (fonts-ibm-plex). The font and the licence it must ship with are fetched
+# once into the work dir, from one commit and pinned by sha256: any other file stops the build.
+fetch_jost() { # fetch_jost NAME-IN-URL SHA256 FILE
+  echo "$2  $3" | sha256sum -c >/dev/null 2>&1 \
+    || curl -fsSL "https://raw.githubusercontent.com/google/fonts/2aa2768a1ab6a957bc7a6623038282a862777038/ofl/jost/$1" -o "$3"
+  echo "$2  $3" | sha256sum -c --quiet || die "$3 is not the pinned file"
+}
 JOST="$WORK/Jost[wght].ttf"
-if [ ! -s "$JOST" ]; then
-  curl -fsSL "https://github.com/google/fonts/raw/main/ofl/jost/Jost%5Bwght%5D.ttf" -o "$JOST"
-fi
+fetch_jost Jost%5Bwght%5D.ttf 6343b70971000b04c5d401c96ae08ce371086135e999d5e1e1413039c0213076 "$JOST"
+fetch_jost OFL.txt 1af3438a4d5f0ed2bdbc5751a5a67ebf6d537334161184b7fbb68503ef0ea0c5 "$WORK/Jost-OFL.txt"
 mkdir -p "$CHROOT/usr/share/fonts/truetype/jost" "$CHROOT/usr/share/doc/fonts-jost"
 cp "$JOST" "$CHROOT/usr/share/fonts/truetype/jost/Jost[wght].ttf"
-curl -fsSL "https://github.com/google/fonts/raw/main/ofl/jost/OFL.txt" -o "$CHROOT/usr/share/doc/fonts-jost/OFL.txt" || true
+cp "$WORK/Jost-OFL.txt" "$CHROOT/usr/share/doc/fonts-jost/OFL.txt"
 PLY=$CHROOT/usr/share/plymouth/themes/quotient
 rsvg-convert -w 128 -h 128 "$HERE/live/etc/calamares/branding/quotient/quotient-mark.svg" -o "$PLY/mark.png"
 rsvg-convert "$PLY/track.svg" -o "$PLY/track.png"; rsvg-convert "$PLY/fill.svg" -o "$PLY/fill.png"
@@ -278,7 +282,8 @@ in_chroot "$CHROOT" sh -c 'systemctl mask motd-news.timer motd-news.service >/de
 rm -f "$CHROOT"/etc/update-motd.d/50-motd-news "$CHROOT"/etc/update-motd.d/10-help-text "$CHROOT"/etc/update-motd.d/90-updates-available 2>/dev/null || true
 in_chroot "$CHROOT" systemctl enable NetworkManager ssh avahi-daemon quotient-os-firstboot quotient-console greetd apparmor >/dev/null 2>&1 \
   || die "could not enable the base services"
-in_chroot "$CHROOT" apt-get clean
+# Not `clean`: the APT cache is shared, and the next build wants it. This only drops packages Ubuntu has replaced.
+in_chroot "$CHROOT" apt-get autoclean -qq
 rm -f "$CHROOT/etc/resolv.conf"; ln -s ../run/systemd/resolve/stub-resolv.conf "$CHROOT/etc/resolv.conf"
 rm -f "$CHROOT/etc/machine-id"; : > "$CHROOT/etc/machine-id"
 echo "Quotient Mainframe OS $VERSION ($CHANNEL, quotient-server-tools $DEB_VERSION)" > "$CHROOT/etc/quotient-os-release"
@@ -290,7 +295,7 @@ log "Base squashfs"
 chown root:root "$CHROOT"; chmod 755 "$CHROOT"
 rm -rf "$ISO_DIR"; mkdir -p "$ISO_DIR/live" "$ISO_DIR/boot/grub" "$ISO_DIR/EFI/boot" "$ISO_DIR/.disk"
 mksquashfs "$CHROOT" "$ISO_DIR/live/10-base.squashfs" -comp zstd -Xcompression-level 15 -noappend -quiet \
-  -e .debootstrap-done -wildcards -e 'var/cache/apt/archives/*.deb' -e 'boot/efi/*'
+  -wildcards -e .debootstrap-done -e 'var/cache/apt/archives/*.deb' -e 'boot/efi/*'
 
 # ---------------------------------------------------------------- 2. live layer
 log "Live layer (live-boot, Calamares, cage) as an overlay on the base"
@@ -307,7 +312,6 @@ rsvg-convert -w 160 -h 160 "$BR/quotient-mark.svg" -o "$BR/quotient-mark-160.png
 in_chroot "$MERGED" systemctl enable quotient-installer serial-getty@ttyS0 >/dev/null 2>&1 || true
 in_chroot "$MERGED" systemctl disable quotient-os-firstboot quotient-console ssh greetd >/dev/null 2>&1 || true
 in_chroot "$MERGED" sh -c 'update-initramfs -u -k all >/dev/null 2>&1'
-in_chroot "$MERGED" apt-get clean
 KERNEL=$(ls "$MERGED"/boot/vmlinuz-* | sort -V | tail -1)
 cp "$KERNEL" "$ISO_DIR/live/vmlinuz"
 cp "${KERNEL/vmlinuz/initrd.img}" "$ISO_DIR/live/initrd.img"
