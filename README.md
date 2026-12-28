@@ -91,5 +91,5 @@ build/live/                 overlay for the live layer (installer service, engin
 build/grub/                 ISO menu, its theme, and the EFI stub
 build/publish.sh            checksums, signature, Azure upload, latest.json, GitHub Release
 console/                    the tty1 status console (Go, built into the image)
-harness/                    os-harness.sh (on the LXD host), run-remote.sh, results/ (kept run logs)
+harness/                    os-harness.sh (on the LXD host), run-remote.sh
 ```
