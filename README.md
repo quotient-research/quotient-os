@@ -9,6 +9,7 @@ Plan and decisions: `docs/plans/2026-11-04-quotient-os.md` in the ecosystem repo
 - **Base:** Ubuntu 26.04 LTS, minimal, built with `debootstrap`. Ubuntu's signed shim, GRUB and kernel, so Secure Boot works unchanged.
 - **Installer:** Calamares, full screen in `cage`. The Quotient-specific work (`build/rootfs/usr/lib/quotient-os/postinstall.sh`) is one script shared with the unattended install the harness uses.
 - **Installed system:** an appliance. NetworkManager, Avahi, SSH (owner account), ufw on, the MicroK8s snap seeded, `quotient-server-tools` bundled and installed on first boot with `/etc/quotient/install.conf` already written. Sleep is off for good (masked targets, logind ignores idle, lid and keys).
+- **Updates:** everything, by itself (ecosystem#709). Ubuntu's security and regular updates install every day, MicroK8s and other snaps update at night, and the PC restarts around 04:00 America/New_York when an update needs it. `quotient-server-tools` does this: it sees `/etc/quotient-os-release` and uses `os_updates=all` and `os_restart=auto`, also on a PC installed from an older image. The owner can change both with `sudo quotient configure`. The image adds `usr/share/update-notifier/notify-reboot-required`, with which Ubuntu's packages say that they need a restart; the package it comes from would bring `ubuntu-pro-client`.
 - **The screen:** a kiosk showing the Mainframe web app (see below). A text status console on tty1 (Ctrl+Alt+F1) shows the name, address, health and the setup link as a QR code, with a login.
 
 ## The screen
@@ -54,7 +55,7 @@ Builds share one APT cache in the work directory, so only new packages are downl
 
 | | Scenario | Pass means |
 |---|---|---|
-| O1 | Unattended install into an empty LXD VM (3 vCPU / 4 GiB / 30 GiB, UEFI), reboot into the disk | Hostname set, owner can SSH, greetd runs the kiosk as `quotient-kiosk`, sleep masked, no desktop until asked, MicroK8s came from the seed, first boot installed the bundled package, `/api/health` 200, Setup code present, ufw on with 80 and SSH, console on tty1 and no getty, no telemetry packages, no live-layer files on disk, healthy again after a reboot |
+| O1 | Unattended install into an empty LXD VM (3 vCPU / 4 GiB / 30 GiB, UEFI), reboot into the disk | Hostname set, owner can SSH, greetd runs the kiosk as `quotient-kiosk`, sleep masked, no desktop until asked, MicroK8s came from the seed, first boot installed the bundled package, `/api/health` 200, Setup code present, ufw on with 80 and SSH, all of Ubuntu's updates and the nightly restart on, snaps updating at night, console on tty1 and no getty, no telemetry packages, no live-layer files on disk, healthy again after a reboot |
 | O3 | O1 with `security.secureboot=true` | The same, and the firmware reports Secure Boot on |
 | O2 | The graphical installer in host QEMU (KVM, OVMF, virtio-vga, VNC on `127.0.0.1:5`), driven by keyboard with `vncdo`, a `vncsnapshot` screenshot of every page in the run's log directory | The install finishes through Calamares, the disk boots, the O1 checks pass over SSH on `127.0.0.1:2222`, then the screen: kiosk, Desktop sign-in refuses a wrong password, the right one installs the desktop on first use and starts it, the Mainframe stays healthy, log out returns to the kiosk |
 

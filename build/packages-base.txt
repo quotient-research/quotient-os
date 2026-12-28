@@ -56,7 +56,8 @@ smartmontools
 pciutils
 usbutils
 zstd
-# Updates
+# Updates. quotient-server-tools turns all of them on, and the nightly restart, because
+# this is Mainframe OS (ecosystem#709).
 unattended-upgrades
 apt-utils
 # Status console
