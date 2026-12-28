@@ -46,11 +46,11 @@ sudo ./build/build-iso.sh --channel dev           # what we test
 ./harness/run-remote.sh --channel dev --scenarios O1,O3            # full build + O1, O3 on ep-ai, detached
 ./harness/run-remote.sh --build keep-chroot --scenarios O2         # package/overlay change, then the GUI run
 ./harness/run-remote.sh --build none --scenarios O1                # the last ISO again
-./harness/run-remote.sh --attach <stamp>                           # follow
+./harness/run-remote.sh --attach <stamp>                           # follow the build, then the run
 ./harness/run-remote.sh --collect <stamp>                          # logs and O2 screenshots → harness/logs/<stamp>/
 ```
 
-`--build keep-chroot` reuses the debootstrap chroot (about 8 minutes); `from-boot` reuses the squashfs images (GRUB, EFI and answers only, about 2 minutes).
+Builds share one APT cache in the work directory, so only new packages are downloaded. `--build keep-chroot` also reuses the debootstrap chroot (about 8 minutes); `from-boot` reuses the squashfs images (GRUB, EFI and answers only, about 2 minutes).
 
 | | Scenario | Pass means |
 |---|---|---|

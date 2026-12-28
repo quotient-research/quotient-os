@@ -41,7 +41,7 @@ if [ "$CMD" = clean ]; then
   pkill -f "qemu-system-x86_64 -name qos-o2" || true
   exit 0
 fi
-[ "$CMD" = run ] || { sed -n 2,14p "$0"; exit 2; }
+[ "$CMD" = run ] || { sed '1d;/^#/!Q' "$0"; exit 2; }
 [ -r "$ISO" ] || { echo "no ISO at $ISO" >&2; exit 2; }
 # One VM at a time on this host: our own lock, and the quotient-server install harness.
 exec 9>/tmp/quotient-os-harness.lock
@@ -120,9 +120,9 @@ checks() { # checks ID SECUREBOOT(true|false)
   # is-active exits 3 for an inactive unit; compare the text, don't pipe (pipefail).
   [ "$(ssh_vm 'systemctl is-active getty@tty1.service' || true)" = inactive ] && pass "$id no getty on tty1" || fail "$id getty on tty1"
   # dpkg-query lists packages it merely knows about; keep only installed ones.
-  TELEM=$(ssh_vm "dpkg-query -W -f='\${Package} \${db:Status-Status}\n' ubuntu-report apport whoopsie popularity-contest ubuntu-advantage-tools ubuntu-pro-client 2>/dev/null | awk '\$2==\"installed\"{printf \"%s \", \$1}'" || true)
-  [ -z "$TELEM" ] && pass "$id no telemetry packages" || fail "$id telemetry packages: $TELEM"
-  ssh_vm 'systemctl is-active NetworkManager avahi-daemon ssh' | has -vx active && fail "$id a base service is down" || pass "$id NetworkManager, Avahi, SSH active"
+  TELEM=$(ssh_vm "dpkg-query -W -f='\${Package} \${db:Status-Status}\n' ubuntu-report apport whoopsie popularity-contest ubuntu-advantage-tools ubuntu-pro-client 2>/dev/null | awk '\$2==\"installed\"{printf \"%s \", \$1}'") \
+    && [ -z "$TELEM" ] && pass "$id no telemetry packages" || fail "$id telemetry packages, or no answer: $TELEM"
+  [ "$(ssh_vm 'systemctl is-active NetworkManager avahi-daemon ssh' || true)" = $'active\nactive\nactive' ] && pass "$id NetworkManager, Avahi, SSH active" || fail "$id a base service is down"
   ssh_vm 'test -f /etc/quotient/install.conf && grep -q "^http_port=80" /etc/quotient/install.conf' && pass "$id install.conf preseeded" || fail "$id install.conf missing"
   ssh_vm 'test ! -e /usr/bin/calamares && test ! -e /usr/lib/quotient-os/quotient-os-install.sh' && pass "$id no live-layer files on disk" || fail "$id live files leaked into the install"
   ssh_vm 'test ! -d /usr/lib/firmware/qcom && test ! -d /usr/lib/firmware/nvidia' && pass "$id trimmed firmware absent" || fail "$id trimmed firmware present"
@@ -131,9 +131,10 @@ checks() { # checks ID SECUREBOOT(true|false)
   [ "$(ssh_vm 'systemctl is-active greetd' || true)" = active ] && pass "$id greetd active" || fail "$id greetd not active"
   wait_for 180 "kiosk running" ssh_vm 'pgrep -u quotient-kiosk -f /usr/lib/quotient-os/kiosk' \
     && pass "$id kiosk running as quotient-kiosk" || { fail "$id kiosk not running"; sudo_vm "journalctl -u greetd -b --no-pager | tail -40" > "$LOGS/$id-greetd.log" 2>&1 || true; }
-  ssh_vm 'pgrep -u quotient-kiosk -f "console --no-login"' >/dev/null && fail "$id kiosk fell back to the text console" || true
+  ssh_vm '! pgrep -u quotient-kiosk -f "console --no-login"' >/dev/null || fail "$id kiosk fell back to the text console"
   [ "$(ssh_vm 'id -u quotient-kiosk' || true)" = 59000 ] && pass "$id kiosk uid 59000 (not a container uid)" || fail "$id kiosk uid is $(ssh_vm 'id -u quotient-kiosk')"
-  ssh_vm 'id -nG quotient-kiosk' | tr ' ' '\n' | has -xE 'microk8s|sudo|adm' && fail "$id the kiosk account is in an admin group" || pass "$id kiosk account has no admin group"
+  KIOSKGROUPS=$(ssh_vm 'id -nG quotient-kiosk') && ! echo "$KIOSKGROUPS" | tr ' ' '\n' | has -xE 'microk8s|sudo|adm' \
+    && pass "$id kiosk account has no admin group" || fail "$id the kiosk account is in an admin group, or no answer: $KIOSKGROUPS"
   ssh_vm "id -nG $USER_" | tr ' ' '\n' | has -x microk8s && pass "$id owner in the microk8s group" || fail "$id owner not in the microk8s group"
   [ "$(ssh_vm 'systemctl is-enabled sleep.target' || true)" = masked ] && pass "$id sleep masked" || fail "$id sleep.target not masked"
   sudo_vm "stat -c '%a %G' /run/quotient-os/screen.json" | has '^640 quotient-kiosk$' && pass "$id screen.json private to the kiosk" || fail "$id screen.json missing or readable by all"
@@ -215,9 +216,10 @@ qemu_gui() { # qemu_gui BOOT_ORDER
 serial_cmd() { printf '\r\n%s\r\n' "$1" > "$LOGS/O2-serial.pty" 2>/dev/null || true; }
 # On a failed GUI install, pull the interesting lines of Calamares's own log.
 dump_calamares_log() {
-  serial_cmd "grep -vE 'reportProgress|Remaining modules' /root/.cache/calamares/session.log | grep -iE 'ERROR|WARNING|grub|bootloader|Failed|failed|exit code' | tail -40 | cut -c1-240; echo CALAMARES-LOG-END"
+  # The '' keeps the markers out of the command itself, which the serial shell echoes into the same log.
+  serial_cmd "echo CALAMARES-LOG-''START; grep -vE 'reportProgress|Remaining modules' /root/.cache/calamares/session.log | grep -iE 'ERROR|WARNING|grub|bootloader|Failed|failed|exit code' | tail -40 | cut -c1-240; echo CALAMARES-LOG-''END"
   sleep 8
-  sed -n '/CALAMARES-LOG-END/q;p' "$LOGS/O2-serial.log" | grep -aE 'ERROR|WARNING|grub|bootloader|Failed|failed|exit code' | tail -40 > "$LOGS/O2-calamares-errors.log" || true
+  sed -n '/CALAMARES-LOG-START/,/CALAMARES-LOG-END/{/CALAMARES-LOG-/!p}' "$LOGS/O2-serial.log" > "$LOGS/O2-calamares-errors.log" || true
 }
 qemu_stop() { [ -f "$LOGS/O2-qemu.pid" ] && kill "$(cat "$LOGS/O2-qemu.pid")" 2>/dev/null || true; pkill -f "PTY,link=$LOGS/O2-serial.pty" 2>/dev/null || true; sleep 3; }
 
@@ -271,7 +273,7 @@ kiosk_flow() {
   sleep 30; shot 10-kiosk
   vnc_key ctrl-alt-d; sleep 3; shot 11-signin
   vnc_type "not-the-password"; vnc_key enter; sleep 6; shot 12-signin-wrong
-  ssh_vm "pgrep -u $USER_ -f '[d]esktop-session'" >/dev/null && fail "O2 a wrong password started a session" || pass "O2 wrong password refused"
+  ssh_vm "! pgrep -u $USER_ -f '[d]esktop-session'" >/dev/null && pass "O2 wrong password refused" || fail "O2 a wrong password started a session"
   vnc_type "$PASS"; vnc_key enter; sleep 15; shot 13-desktop-installing
   if wait_for 1500 "desktop installed" ssh_vm 'test -e /var/lib/quotient-os/desktop-installed'; then
     pass "O2 desktop installed on first use"

@@ -27,7 +27,7 @@ done
 HERE=$(cd "$(dirname "$0")" && pwd)
 REMOTE=quotient-os
 if [ -n "$ATTACH" ]; then
-  ssh -t "$HOST" "tail -f -n +1 ~/$REMOTE/harness/logs/$ATTACH/run.log"; exit 0
+  ssh -t "$HOST" "cd ~/$REMOTE/harness/logs/$ATTACH && tail -f -n +1 build.log run.log"; exit 0
 fi
 if [ -n "$COLLECT" ]; then
   mkdir -p "$HERE/logs/$COLLECT"
@@ -41,7 +41,7 @@ case "$BUILD" in
 esac
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 rsync -az --delete --exclude out/ --exclude logs/ --exclude results/ --exclude .git/ "$HERE/.." "$HOST:$REMOTE/"
-ssh "$HOST" "chmod +x ~/$REMOTE/build/*.sh ~/$REMOTE/harness/*.sh; mkdir -p ~/$REMOTE/harness/logs/$STAMP"
+ssh "$HOST" "chmod +x ~/$REMOTE/build/*.sh ~/$REMOTE/harness/*.sh; mkdir -p ~/$REMOTE/harness/logs/$STAMP && cd ~/$REMOTE/harness/logs/$STAMP && touch build.log run.log"   # --attach follows both from the start
 # Everything the remote shell runs is quoted once here; stdin is closed so lxc
 # never waits on it and the ssh session returns at once.
 # shellcheck disable=SC2029
