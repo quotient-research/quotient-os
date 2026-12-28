@@ -40,7 +40,7 @@ case "$BUILD" in
   *) echo "--build must be full, keep-chroot, from-boot or none" >&2; exit 2 ;;
 esac
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-rsync -az --delete --exclude out/ --exclude logs/ --exclude results/ --exclude .git/ "$HERE/.." "$HOST:$REMOTE/"
+rsync -az --delete --exclude out/ --exclude logs/ --exclude .git/ "$HERE/.." "$HOST:$REMOTE/"
 ssh "$HOST" "chmod +x ~/$REMOTE/build/*.sh ~/$REMOTE/harness/*.sh; mkdir -p ~/$REMOTE/harness/logs/$STAMP && cd ~/$REMOTE/harness/logs/$STAMP && touch build.log run.log"   # --attach follows both from the start
 # Everything the remote shell runs is quoted once here; stdin is closed so lxc
 # never waits on it and the ssh session returns at once.
