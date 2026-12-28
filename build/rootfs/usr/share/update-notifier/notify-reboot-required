@@ -1,0 +1,7 @@
+#!/bin/sh
+# Ubuntu's packages (libc6, dbus and others) run this when an update needs a
+# restart, and the Mainframe's nightly restart looks for the file it writes. It
+# belongs to update-notifier-common, which would bring ubuntu-pro-client along.
+# If that package is installed after all, its own script takes this one's place.
+echo "*** System restart required ***" > /run/reboot-required
+echo "${DPKG_MAINTSCRIPT_PACKAGE:-unknown}" >> /run/reboot-required.pkgs

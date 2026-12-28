@@ -138,7 +138,14 @@ checks() { # checks ID SECUREBOOT(true|false)
   ssh_vm 'test -f /etc/quotient/install.conf && grep -q "^http_port=80" /etc/quotient/install.conf' && pass "$id install.conf preseeded" || fail "$id install.conf missing"
   ssh_vm 'test ! -e /usr/bin/calamares && test ! -e /usr/lib/quotient-os/quotient-os-install.sh' && pass "$id no live-layer files on disk" || fail "$id live files leaked into the install"
   ssh_vm 'test ! -d /usr/lib/firmware/qcom && test ! -d /usr/lib/firmware/nvidia' && pass "$id trimmed firmware absent" || fail "$id trimmed firmware present"
-  ssh_vm 'apt-config dump APT::Periodic::Unattended-Upgrade' | has '"1"' && pass "$id automatic security updates on" || fail "$id automatic security updates off"
+  # The computer looks after itself (ecosystem#709): Ubuntu's updates, a restart when one needs it, snaps at night.
+  ssh_vm 'apt-config dump APT::Periodic::Unattended-Upgrade' | has '"1"' && pass "$id automatic updates on" || fail "$id automatic updates off"
+  UPDATES=$(ssh_vm 'apt-config dump Unattended-Upgrade::Allowed-Origins' || true)
+  echo "$UPDATES" | has -- '-security"' && echo "$UPDATES" | has -- '-updates"' && pass "$id security and regular updates" || fail "$id not all of Ubuntu's updates: $UPDATES"
+  ssh_vm 'systemctl is-enabled quotient-os-restart.timer apt-daily.timer apt-daily-upgrade.timer | grep -cx enabled' | has -x 3 && pass "$id update and restart timers on" || fail "$id an update or restart timer is off"
+  sudo_vm 'snap get system refresh.timer' | has ':' && pass "$id snaps update at night" || fail "$id snaps update at any time"
+  sudo_vm "sh -c '/usr/share/update-notifier/notify-reboot-required && test -e /run/reboot-required && rm -f /run/reboot-required /run/reboot-required.pkgs'" >/dev/null \
+    && pass "$id packages can ask for a restart" || fail "$id packages can't ask for a restart"
   # The screen: greetd runs the kiosk on VT 7; the status console stays on VT 1.
   [ "$(ssh_vm 'systemctl is-active greetd' || true)" = active ] && pass "$id greetd active" || fail "$id greetd not active"
   wait_for 180 "kiosk running" ssh_vm 'pgrep -u quotient-kiosk -f /usr/lib/quotient-os/kiosk' \
