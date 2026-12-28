@@ -5,6 +5,9 @@
 #   ./os-harness.sh run --iso FILE [--scenarios O1,O2,O3] [--keep] [--logs DIR]
 #   ./os-harness.sh clean
 #
+# A run deletes its VMs, test disk and ISO copy, and keeps the logs and screenshots. --keep leaves
+# everything to look at; `clean` removes it afterwards.
+#
 # Scenarios
 #   O1  unattended install in an LXD VM, Secure Boot off, reboot, healthy
 #   O3  the same with Secure Boot on
@@ -39,6 +42,7 @@ FAILED=0
 if [ "$CMD" = clean ]; then
   for v in $(lxc list --format csv -c n | grep '^qos-' || true); do lxc delete -f "$v"; done
   pkill -f "qemu-system-x86_64 -name qos-o2" || true
+  rm -f "$HERE"/logs/*/harness.iso "$HERE"/logs/*/O2-disk.qcow2
   exit 0
 fi
 [ "$CMD" = run ] || { sed '1d;/^#/!Q' "$0"; exit 2; }
@@ -73,6 +77,14 @@ poweroff=1
 serial=1
 EOF
 HISO=$LOGS/harness.iso
+# The ISO copy and O2's disk are about 9 GB a run, so drop them however the run ends.
+# --keep leaves them until `clean`.
+cleanup() {
+  [ "$KEEP" = 0 ] || return 0
+  [ ! -f "$LOGS/O2-qemu.pid" ] || qemu_stop
+  rm -f "$HISO" "$LOGS/O2-disk.qcow2"
+}
+trap cleanup EXIT
 if echo "$SCENARIOS" | grep -qE 'O1|O3'; then
   log "Remastering $ISO with answers → $HISO"
   sudo "$HERE/../build/build-iso.sh" --remaster --answers "$ANS" --iso-out "$HISO" >"$LOGS/remaster.log" 2>&1 || { cat "$LOGS/remaster.log"; exit 1; }
