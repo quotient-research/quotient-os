@@ -14,7 +14,7 @@
 #   /live/vmlinuz, /live/initrd.img
 #   /boot/grub/grub.cfg      BIOS + UEFI menu
 #   /EFI/boot/efiboot.img    ESP image with shim + signed grub
-#   /quotient/               (harness only) answers.conf for unattended installs
+#   /quotient/               answers.conf for unattended installs, added by the harness to its own copy
 set -euo pipefail
 
 CHANNEL=stable
@@ -28,16 +28,10 @@ MICROK8S_CHANNEL=1.35/stable
 REPO_URL=https://quotient-research.github.io/quotient-server-tools/apt-repo
 REPO_KEY_FPR=AE772CBCB3BC29B247A794256781AAC9BFEA7E51
 
-ANSWERS=""
-REMASTER=0
 FROM_BOOT=0
-ISO_OUT=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --answers) ANSWERS="$2"; shift 2 ;;       # put an unattended answers file on the medium (harness)
-    --remaster) REMASTER=1; shift ;;         # only rebuild the ISO from the last build tree
     --from-boot) FROM_BOOT=1; shift ;;       # reuse the squashfs images, redo the boot files and the ISO
-    --iso-out) ISO_OUT="$2"; shift 2 ;;
     --channel) CHANNEL="$2"; shift 2 ;;
     --work) WORK="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
@@ -110,11 +104,11 @@ leave_chroot() {
   return 0
 }
 
-if [ "$REMASTER" = 1 ]; then
-  [ -f "$ISO_DIR/.disk/quotient-os" ] || die "no build tree at $ISO_DIR to remaster"
-  VERSION=$(awk -F= '/^version=/{print $2}' "$ISO_DIR/.disk/quotient-os")
-  CHANNEL=$(awk -F= '/^channel=/{print $2}' "$ISO_DIR/.disk/quotient-os")
-fi
+# Copy our files over a root filesystem. They belong to whoever checked them out, and so would /etc and /usr, which
+# exist in both: on the installed system that can be a real account. Everything becomes root's, and only root's to write.
+copy_overlay() { # FROM TO
+  tar -C "$1" --owner=0 --group=0 --numeric-owner --mode=go-w -cf - . | tar -C "$2" -xpf -
+}
 
 if [ "$FROM_BOOT" = 1 ]; then
   [ -f "$ISO_DIR/live/20-live.squashfs" ] || die "no squashfs images at $ISO_DIR/live to reuse"
@@ -122,7 +116,7 @@ if [ "$FROM_BOOT" = 1 ]; then
   log "Reusing images (Quotient Mainframe OS $VERSION, $CHANNEL, package $DEB_VERSION)"
 fi
 
-if [ "$REMASTER" = 0 ] && [ "$FROM_BOOT" = 0 ]; then
+if [ "$FROM_BOOT" = 0 ]; then
 # ---------------------------------------------------------------- 1. base
 if [ -f "$CHROOT/.debootstrap-done" ] && [ "$KEEP_CHROOT" = 1 ]; then
   log "Reusing debootstrap chroot at $CHROOT"
@@ -234,7 +228,7 @@ snaps:
 EOF
 
 log "Installed-system overlay and defaults"
-cp -a "$HERE/rootfs/." "$CHROOT/"
+copy_overlay "$HERE/rootfs" "$CHROOT"
 chmod +x "$CHROOT"/usr/lib/quotient-os/*
 
 log "Brand assets: Jost (OFL), the Q mark as PNG, the Plymouth theme, the status console"
@@ -303,7 +297,7 @@ rm -rf "$LIVE_UPPER" "$LIVE_WORK" "$MERGED"; mkdir -p "$LIVE_UPPER" "$LIVE_WORK"
 mount -t overlay overlay -o "lowerdir=$CHROOT,upperdir=$LIVE_UPPER,workdir=$LIVE_WORK" "$MERGED"
 in_chroot "$MERGED" apt-get install -y -qq --no-install-recommends \
   $(grep -v '^#' "$HERE/packages-live.txt" | sed 's/ *#.*//' | tr '\n' ' ')
-cp -a "$HERE/live/." "$MERGED/"
+copy_overlay "$HERE/live" "$MERGED"
 chmod +x "$MERGED"/usr/lib/quotient-os/*
 # Qt gives the SVG mark no intrinsic size; the installer uses PNGs made here.
 BR=$MERGED/etc/calamares/branding/quotient
@@ -321,7 +315,6 @@ mksquashfs "$LIVE_UPPER" "$ISO_DIR/live/20-live.squashfs" -comp zstd -Xcompressi
 
 fi # FROM_BOOT
 
-if [ "$REMASTER" = 0 ]; then
 # ---------------------------------------------------------------- 3. boot
 log "GRUB (BIOS) and the EFI image (shim + signed GRUB)"
 mkdir -p "$ISO_DIR/boot/grub/i386-pc"
@@ -362,17 +355,9 @@ mkdir -p "$ISO_DIR/EFI/ubuntu"; cp "$HERE/grub/grub-efi.cfg" "$ISO_DIR/EFI/ubunt
 echo "Quotient Mainframe OS $VERSION" > "$ISO_DIR/.disk/info"
 printf 'version=%s\nchannel=%s\npackage=%s\nbuilt=%s\n' "$VERSION" "$CHANNEL" "$DEB_VERSION" "$STAMP" > "$ISO_DIR/.disk/quotient-os"
 
-fi # REMASTER
-
-# The menu is cheap to refresh on every remaster.
 cp "$HERE/grub/grub.cfg" "$ISO_DIR/boot/grub/grub.cfg"
 sed -i "s/@VERSION@/$VERSION/g" "$ISO_DIR/boot/grub/grub.cfg"
-rm -rf "$ISO_DIR/quotient"
-if [ -n "$ANSWERS" ]; then
-  mkdir -p "$ISO_DIR/quotient"; cp "$ANSWERS" "$ISO_DIR/quotient/answers.conf"
-  log "Unattended answers placed on the medium"
-fi
-ISO=${ISO_OUT:-$OUT/quotient-mainframe-os-$VERSION-$CHANNEL-amd64.iso}
+ISO=$OUT/quotient-mainframe-os-$VERSION-$CHANNEL-amd64.iso
 log "ISO $ISO"
 xorriso -as mkisofs -quiet -r -V QUOTIENT_MAINFRAME_OS -o "$ISO" \
   -J -joliet-long -l -iso-level 3 -partition_offset 16 \

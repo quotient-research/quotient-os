@@ -39,7 +39,7 @@ sudo ./build/build-iso.sh --channel stable        # out/quotient-mainframe-os-<v
 sudo ./build/build-iso.sh --channel dev           # what we test
 ```
 
-`--remaster --answers FILE --iso-out X` rebuilds only the ISO from the last build tree with an unattended answers file on the medium; GRUB then boots straight into the install.
+An ISO with a file `/quotient/answers.conf` on it boots straight into an unattended install. The harness adds one to a copy of the ISO it tests.
 
 ## Test
 
@@ -55,7 +55,7 @@ Builds share one APT cache in the work directory, so only new packages are downl
 
 | | Scenario | Pass means |
 |---|---|---|
-| O1 | Unattended install into an empty LXD VM (3 vCPU / 4 GiB / 30 GiB, UEFI), reboot into the disk | Hostname set, owner can SSH, greetd runs the kiosk as `quotient-kiosk`, sleep masked, no desktop until asked, MicroK8s came from the seed, first boot installed the bundled package, `/api/health` 200, Setup code present, ufw on with 80 and SSH, all of Ubuntu's updates and the nightly restart on, snaps updating at night, console on tty1 and no getty, no telemetry packages, no live-layer files on disk, healthy again after a reboot |
+| O1 | Unattended install into an empty LXD VM (3 vCPU / 4 GiB / 30 GiB, UEFI), reboot into the disk | The installed version is the one on the ISO under test, system files belong to root, hostname set, owner can SSH, greetd runs the kiosk as `quotient-kiosk`, sleep masked, no desktop until asked, MicroK8s came from the seed, first boot installed the bundled package, `/api/health` 200, Setup code present, ufw on with 80 and SSH, all of Ubuntu's updates and the nightly restart on, snaps updating at night, console on tty1 and no getty, no telemetry packages, no live-layer files on disk, healthy again after a reboot |
 | O3 | O1 with `security.secureboot=true` | The same, and the firmware reports Secure Boot on |
 | O2 | The graphical installer in host QEMU (KVM, OVMF, virtio-vga, VNC on `127.0.0.1:5`), driven by keyboard with `vncdo`, a `vncsnapshot` screenshot of every page in the run's log directory | The install finishes through Calamares, the disk boots, the O1 checks pass over SSH on `127.0.0.1:2222`, then the screen: kiosk, Desktop sign-in refuses a wrong password, the right one installs the desktop on first use and starts it, the Mainframe stays healthy, log out returns to the kiosk |
 
