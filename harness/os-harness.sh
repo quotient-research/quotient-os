@@ -87,7 +87,11 @@ cleanup() {
 trap cleanup EXIT
 if echo "$SCENARIOS" | grep -qE 'O1|O3'; then
   log "Remastering $ISO with answers → $HISO"
-  sudo "$HERE/../build/build-iso.sh" --remaster --answers "$ANS" --iso-out "$HISO" >"$LOGS/remaster.log" 2>&1 || { cat "$LOGS/remaster.log"; exit 1; }
+  # The ISO itself plus one file, its boot setup untouched. Never the last build tree: that can be another version.
+  xorriso -indev "$ISO" -outdev "$HISO" -boot_image any replay -map "$ANS" /quotient/answers.conf \
+    >"$LOGS/remaster.log" 2>&1 || { cat "$LOGS/remaster.log"; exit 1; }
+  RELEASE=$(xorriso -osirrox on:auto_chmod_on -indev "$ISO" -extract /.disk/quotient-os "$LOGS/release" >/dev/null 2>&1 && cat "$LOGS/release")
+  [ -n "$RELEASE" ] || { echo "$ISO doesn't say which version it is" >&2; exit 1; }
 fi
 
 # How to reach the installed system: set per scenario.
@@ -110,6 +114,15 @@ wait_for() { # wait_for SECONDS DESCRIPTION CMD...
 # The checks every scenario runs once the installed disk is up and reachable.
 checks() { # checks ID SECUREBOOT(true|false)
   local id=$1 sb=$2
+  if [ -n "${RELEASE:-}" ]; then
+    local version channel package
+    version=$(sed -n 's/^version=//p' <<<"$RELEASE"); channel=$(sed -n 's/^channel=//p' <<<"$RELEASE"); package=$(sed -n 's/^package=//p' <<<"$RELEASE")
+    GOT=$(ssh_vm 'cat /etc/quotient-os-release' || true)
+    [ "$GOT" = "Quotient Mainframe OS $version ($channel, quotient-server-tools $package)" ] && pass "$id is the ISO under test ($version, $package)" || fail "$id installed another version than the ISO: $GOT"
+  fi
+  # -xdev: only the installed system. Ubuntu's own files there all belong to root or a system account.
+  NOTROOT=$(sudo_vm "find /etc /usr -xdev -uid +999 -not -uid 59000" | head -5 || true)
+  [ -z "$NOTROOT" ] && pass "$id system files belong to root" || fail "$id system files of an ordinary account: $NOTROOT"
   [ "$(ssh_vm hostname)" = "$NAME" ] && pass "$id hostname $NAME" || fail "$id hostname is $(ssh_vm hostname)"
   if [ "$sb" = true ]; then
     sudo_vm "od -An -t u1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c" | has ' 1$' \
